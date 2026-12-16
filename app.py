@@ -1,4 +1,5 @@
 import streamlit as st
+import os
 import pandas as pd
 import sqlite3
 import re
@@ -291,12 +292,18 @@ with st.sidebar:
     st.markdown(f"<div style='display:flex; align-items:center; gap:8px; margin-bottom: 2rem;'>{ICON_FILE} <b>Workspace</b></div>", unsafe_allow_html=True)
     
     try:
-        default_api_key = st.secrets.get("GEMINI_API_KEY", "")
+        server_api_key = st.secrets.get("GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
     except Exception:
-        default_api_key = ""
-        
-    api_key = st.text_input("Gemini API Key", value=default_api_key, type="password", placeholder="Enter your Gemini API Key")
-    st.markdown("<p style='font-size:0.8rem; color:#8b949e;'>Required for AI Query Engine</p>", unsafe_allow_html=True)
+        server_api_key = os.environ.get("GEMINI_API_KEY", "")
+
+    model_name = os.environ.get("ASKQL_MODEL", "gemini-3.8-flash")
+
+    if server_api_key:
+        api_key = server_api_key
+        st.info("Using server key.")
+    else:
+        api_key = st.text_input("Gemini API Key", value="", type="password", placeholder="Enter your Gemini API Key")
+        st.markdown("<p style='font-size:0.8rem; color:#8b949e;'>Required for AI Query Engine</p>", unsafe_allow_html=True)
     
     if st.button("Reset Session", use_container_width=True):
         st.session_state.history = []
@@ -377,7 +384,7 @@ with col_main:
                     think_placeholder = st.empty()
                     think_placeholder.markdown(f'<div class="thinking-pulse">{ICON_SEARCH} AI is analyzing data and generating safe SQL...</div>', unsafe_allow_html=True)
                     
-                    llm_client = LLMClient(api_key)
+                    llm_client = LLMClient(api_key, model_name=model_name)
                     chat_history_str = "\\n".join(st.session_state.history[:-1])
                     
                     result_df, llm_response, error_msg = llm_client.execute_with_retry(

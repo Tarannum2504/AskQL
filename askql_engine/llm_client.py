@@ -1,32 +1,72 @@
 import json
+import logging
+import os
 import sqlite3
 import pandas as pd
-import google.generativeai as genai
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types
 from askql_engine.prompt_engine import SYSTEM_PROMPT, build_prompt
 from askql_engine.sql_validator import is_safe_sql
 
+logger = logging.getLogger(__name__)
+
+
 class LLMClient:
-    def __init__(self, api_key: str):
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel(
-            model_name='gemini-2.5-flash-preview-05-20',
+    def __init__(self, api_key: str, model_name: str | None = None):
+        resolved_model = model_name or os.environ.get("ASKQL_MODEL")
+        if not resolved_model:
+            raise ValueError("Model name must be provided or set via ASKQL_MODEL.")
+
+        self.model_name = resolved_model
+        self.client = genai.Client(api_key=api_key)
+        self.config = types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
-            generation_config={
-                "response_mime_type": "application/json",
-                "temperature": 0.2
-            }
+            response_mime_type="application/json",
+            temperature=0.2,
         )
+
+    @staticmethod
+    def _format_api_error(exc: Exception) -> str:
+        if isinstance(exc, genai_errors.APIError):
+            code = getattr(exc, "code", None)
+            if code == 400 and "API_KEY_INVALID" in str(exc):
+                return "The Gemini API key is invalid. Please check it."
+            if code in (401, 403):
+                return "API authentication or permission error. Please check your Gemini API key."
+            if code == 404:
+                return "Requested Gemini model was not found. Please check ASKQL_MODEL."
+            if code == 429:
+                return "API rate limit or quota exceeded. Please wait and try again."
+            return f"Gemini API error (status {code or 'unknown'}). Please try again."
+        return "Network or service error while contacting Gemini API. Please try again."
+
+    def _call_model(self, prompt: str) -> tuple[dict | None, str | None]:
+        try:
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=self.config,
+            )
+        except Exception as exc:
+            logger.exception("Gemini API call failed for model %s", self.model_name)
+            return None, self._format_api_error(exc)
+
+        try:
+            return json.loads(response.text), None
+        except (json.JSONDecodeError, TypeError):
+            logger.exception("Failed to parse JSON from Gemini response")
+            return None, "Received an invalid JSON response from the AI model. Please try again."
 
     def generate_query(self, schema_str: str, chat_history_str: str, user_query: str) -> dict:
         """
         Sends the prompt to Gemini and parses the JSON response.
         """
         prompt = build_prompt(schema_str, chat_history_str, user_query)
-        try:
-            response = self.model.generate_content(prompt)
-            return json.loads(response.text)
-        except Exception as e:
-            return {"error": f"LLM Generation Error: {str(e)}"}
+        parsed, err = self._call_model(prompt)
+        if err:
+            return {"error": err}
+        return parsed
 
     def execute_with_retry(self, sqlite_conn, schema_str: str, chat_history_str: str, user_query: str, max_retries: int = 2) -> tuple:
         """
@@ -39,11 +79,9 @@ class LLMClient:
         
         while current_retry <= max_retries:
             prompt = build_prompt(schema_str, chat_history_str, user_query, error_message)
-            try:
-                response = self.model.generate_content(prompt)
-                llm_response = json.loads(response.text)
-            except Exception as e:
-                return None, None, f"Failed to get or parse LLM response: {str(e)}"
+            llm_response, call_err = self._call_model(prompt)
+            if call_err:
+                return None, None, call_err
                 
             # If confidence is LOW or there's a clarification question
             if llm_response.get("confidence") == "LOW" or llm_response.get("clarification_question"):
