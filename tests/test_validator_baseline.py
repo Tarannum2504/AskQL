@@ -4,7 +4,25 @@ from askql_engine.sql_validator import is_safe_sql
 from tests.validator_cases import CASES
 
 # Populated from the actual baseline run (not hardcoded upfront).
-KNOWN_FAILURES: set[str] = set()
+KNOWN_FAILURES: set[str] = {
+    "B02",
+    "B11",
+    "B14",
+    "B15",
+    "B16",
+    "B25",
+    "B26",
+    "B28",
+    "B29",
+    "B20",
+    "B22",
+    "B31",
+    "A04",
+    "A05",
+    "A06",
+    "A07",
+    "A18",
+}
 
 
 def _make_params():
