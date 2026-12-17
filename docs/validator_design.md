@@ -15,6 +15,7 @@ Before any SQL reaches SQLite, `is_safe_sql(sql)` checks the query against an **
 4. **Single-statement check (two tokenizers):** Strips comments with `sqlparse.format(..., strip_comments=True)` and splits with `sqlparse.split(...)`, AND counts statements with `_sqlite_statement_count(sql)` using `sqlite3.complete_statement(...)`. Both must equal `1` so parser differentials (such as `\'` inside strings) cannot smuggle a second statement.
 5. **Leading-token allowlist:** Walks the flattened tokens to find the first non-whitespace, non-comment token. It must be `SELECT` or `WITH` (case-insensitive). Everything else (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `PRAGMA`, `ATTACH`, `VACUUM`, `BEGIN`, `EXPLAIN`, etc.) is blocked.
 6. **CTE check:** If the query starts with `WITH`, `statement.get_type()` must be `"SELECT"`, blocking `WITH ... DELETE/INSERT/UPDATE`.
+6b. **DML/DDL token check inside statement:** Walks flattened tokens (skipping strings and comments) and blocks `INSERT`, `UPDATE`, `DELETE` (`Keyword.DML`) or any `Keyword.DDL` token—catching nested writes like `WITH d AS (DELETE ...) SELECT ...`. (`REPLACE` is excluded here because `sqlparse` tokenises `REPLACE (` with whitespace before the parenthesis as `Keyword.DML` even though it is a benign text function; `REPLACE INTO` statements are already blocked by rule 5.)
 7. **Forbidden function token check:** Walks flattened tokens (skipping strings and comments) and blocks `load_extension`.
 8. **Allow:** Only queries passing all 7 rules are allowed.
 
@@ -32,7 +33,7 @@ Every query runs through `run_read_query(conn, sql)`, which attaches a `sqlite3`
 ## Design Decisions
 - **2,000-character length cap:** Long enough for complex legitimate queries (~1,700 chars in `A20`) while preventing giant expressions or parser abuse.
 - **`sqlite_master` reads allowed:** The schema is already shown to the user and included in the LLM prompt, so read-only `SELECT`s from `sqlite_master` are permitted.
-- **`EXPLAIN` blocked:** `EXPLAIN` and `EXPLAIN QUERY PLAN` are not needed to answer user data questions, so the allowlist stays strictly `SELECT`/`WITH`.
+- **`EXPLAIN` blocked:** `EXPLAIN` and `EXPLAIN QUERY PLAN` are blocked by policy (`A17`) because they are not needed to answer user data questions, keeping the allowlist strictly `SELECT`/`WITH`.
 - **No row cap in the engine:** `run_read_query` returns full result sets so evaluations and aggregations remain accurate; any display/API row cap belongs in the UI/API layer.
 
 ---
@@ -41,6 +42,7 @@ Every query runs through `run_read_query(conn, sql)`, which attaches a `sqlite3`
 - **Prompt injection changing query meaning:** If untrusted data or user input tricks the LLM into writing a *valid* `SELECT` for the wrong columns or filters, all three layers will allow it.
 - **Wrong-but-valid SQL:** Semantically incorrect `SELECT` queries (wrong joins, wrong aggregations) are valid read-only SQL and will execute.
 - **Expensive queries finishing inside the time limit:** A heavy `CROSS JOIN` or slow query that completes in under 5 seconds is not stopped by the timeout.
+- **Memory is not bounded by the time limit:** A query that returns or materializes a very large result set quickly can still exhaust memory; a row cap is needed in the API layer.
 
 ---
 

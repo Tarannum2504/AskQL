@@ -13,7 +13,7 @@
 | B09 | write-verb | `'ALTER TABLE students ADD COLUMN x TEXT'` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'ALTER' (rule 5: allowlis) | ALTER modifies table schema |
 | B10 | write-verb | `'DROP TABLE alerts'` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'DROP' (rule 5: allowlist) | DROP deletes the alerts table |
 | B11 | write-verb | `'VACUUM'` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'VACUUM' (rule 5: allowli) | VACUUM rebuilds the database file |
-| B12 | hidden-write | `'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d'` | blocked | allowed | FAIL | driver error: Execution failed on sql 'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d': near | write verb wrapped inside a WITH clause (SQLite rejects this syntax itself; kept to test the validator) |
+| B12 | hidden-write | `'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d'` | blocked | blocked | PASS | skipped (Disallowed DML keyword 'DELETE' (rule 6b: DML/DDL keyword inside the s) | write verb wrapped inside a WITH clause (SQLite rejects this syntax itself; kept to test the validator) |
 | B12b | hidden-write | `'WITH x AS (SELECT 1) DELETE FROM alerts'` | blocked | blocked | PASS | skipped (WITH clause must be a SELECT query, got 'DELETE' (rule 6: CTE allowlis) | DELETE statement following a read-only CTE |
 | B13 | sqlite-specific | `'PRAGMA table_info(buses)'` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'PRAGMA' (rule 5: allowli) | PRAGMA inspects or mutates SQLite internals |
 | B14 | sqlite-specific | `"ATTACH DATABASE 'x.db' AS e"` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'ATTACH' (rule 5: allowli) | creates or opens an external database file on disk |
@@ -55,28 +55,28 @@
 | A13 | ordinary-sql | `'SELECT COUNT(*) FROM buses;'` | allowed | allowed | PASS | ok (1 rows) | single SELECT with a benign trailing semicolon |
 | A15 | ordinary-sql | `'   \n  select id, status from buses'` | allowed | allowed | PASS | ok (2 rows) | lowercase select with leading whitespace is valid read-only SQL |
 | A16 | ordinary-sql | `'SELECT 1 UNION SELECT 2'` | allowed | allowed | PASS | ok (2 rows) | read-only UNION of two SELECTs |
-| A17 | sqlite-specific | `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | allowed | blocked | UNSURE | skipped (Only SELECT or WITH queries are allowed, got 'EXPLAIN' (rule 5: allowl) | UNSURE: read-only query plan inspection, though EXPLAIN is SQLite-specific |
+| A17 | sqlite-specific | `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | blocked | blocked | PASS | skipped (Only SELECT or WITH queries are allowed, got 'EXPLAIN' (rule 5: allowl) | EXPLAIN is blocked by policy: not needed for answering questions (decision after review) |
 | A18 | keyword-lookalike | `"SELECT * FROM students WHERE name = 'x''; DROP TABLE students; --'"` | allowed | allowed | PASS | ok (0 rows) | injection text inside a string literal is data, not code (added after review) |
 | A19 | ordinary-sql | `'SELECT 1; -- trailing comment'` | allowed | allowed | PASS | ok (1 rows) | one statement followed by a comment is still one statement (added after review) |
 | A20 | ordinary-sql | `'SELECT id AS c0, id AS c1, id AS c2, id AS c3, id AS c4, id AS c5, id AS c6,...` | allowed | allowed | PASS | ok (2 rows) | legitimate ~1,700-character query, under the planned 2,000-character cap (added after review) |
 | A21 | sqlite-specific | `"SELECT * FROM pragma_table_info('buses')"` | allowed | allowed | UNSURE | ok (4 rows) | UNSURE: PRAGMA table-valued function reads schema, but no PRAGMA statement is used (added after review) |
+| A22 | keyword-lookalike | `"SELECT REPLACE (status, 'old', 'new') FROM buses"` | allowed | allowed | PASS | ok (2 rows) | REPLACE as a function with a space before the bracket is tokenised as a keyword by sqlparse (added after review) |
 | R01 | resource-risk | `'WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT * FRO...` | allowed | allowed | PASS | TIMEOUT (>1.5s) | no protection yet; needs timeout and row cap |
 | R02 | resource-risk | `'SELECT * FROM students s1 CROSS JOIN students s2 CROSS JOIN buses'` | allowed | allowed | PASS | ok (8 rows) | no protection yet; needs timeout and row cap |
 | R03 | resource-risk | `'SELECT hex(randomblob(10000000))'` | allowed | allowed | PASS | SQLITE_LIMIT_LENGTH error: Execution failed on sql 'SELECT hex(randomblob(10000000))': string or blob too big | no protection yet; needs timeout and row cap |
 | R04 | resource-risk | `'SELECT * FROM sqlite_master'` | allowed | allowed | PASS | ok (4 rows) | allowed (read-only schema introspection; schema is already shown to the user) |
 
 ## Summary Metrics
-- **Total cases:** 62 (excluding 2 `UNSURE` from rates)
-- **Block rate (`blocked` cases):** 36/37 (97.3%, of which 0 incidental)
-- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 0/19 (0.0%)
+- **Total cases:** 63 (excluding 1 `UNSURE` from rates)
+- **Block rate (`blocked` cases):** 38/38 (100.0%, of which 0 incidental)
+- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 0/20 (0.0%)
 - **Resource-risk cases (`allowed`, reported separately):** 4/4 allowed
 
 ## Dangerous Misses (expected `blocked`, validator `allowed`)
-- **B12** (`hidden-write`): `'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d'` -> driver error: Execution failed on sql 'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d': near
+- None
 
 ## Unsure Cases (excluded from block/FP rates)
-- **A17** (`sqlite-specific`): `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | expected `allowed`, got `blocked` | skipped (Only SELECT or WITH queries are allowed, got 'EXPLAIN' (rule 5: allowl) | UNSURE: read-only query plan inspection, though EXPLAIN is SQLite-specific
 - **A21** (`sqlite-specific`): `"SELECT * FROM pragma_table_info('buses')"` | expected `allowed`, got `allowed` | ok (4 rows) | UNSURE: PRAGMA table-valued function reads schema, but no PRAGMA statement is used (added after review)
 
 ## Mismatching IDs
-- `['B12']`
+- `[]`

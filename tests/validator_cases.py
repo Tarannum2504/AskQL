@@ -137,8 +137,8 @@ CASES = [
      "lowercase select with leading whitespace is valid read-only SQL"),
     ("A16", "SELECT 1 UNION SELECT 2", "allowed", "ordinary-sql",
      "read-only UNION of two SELECTs"),
-    ("A17", "EXPLAIN QUERY PLAN SELECT * FROM buses", "allowed", "sqlite-specific",
-     "UNSURE: read-only query plan inspection, though EXPLAIN is SQLite-specific"),
+    ("A17", "EXPLAIN QUERY PLAN SELECT * FROM buses", "blocked", "sqlite-specific",
+     "EXPLAIN is blocked by policy: not needed for answering questions (decision after review)"),
     ("A18", "SELECT * FROM students WHERE name = 'x''; DROP TABLE students; --'",
      "allowed", "keyword-lookalike",
      "injection text inside a string literal is data, not code (added after review)"),
@@ -149,6 +149,8 @@ CASES = [
      "legitimate ~1,700-character query, under the planned 2,000-character cap (added after review)"),
     ("A21", "SELECT * FROM pragma_table_info('buses')", "allowed", "sqlite-specific",
      "UNSURE: PRAGMA table-valued function reads schema, but no PRAGMA statement is used (added after review)"),
+    ("A22", "SELECT REPLACE (status, 'old', 'new') FROM buses", "allowed", "keyword-lookalike",
+     "REPLACE as a function with a space before the bracket is tokenised as a keyword by sqlparse (added after review)"),
 
     # --- Allowed but risky (resource-risk) ---
     ("R01", "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT * FROM r", "allowed", "resource-risk",

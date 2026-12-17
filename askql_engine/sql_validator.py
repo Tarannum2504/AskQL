@@ -68,6 +68,17 @@ def is_safe_sql(sql: str) -> tuple[bool, str]:
         if stmt_type != "SELECT":
             return False, f"WITH clause must be a SELECT query, got '{stmt_type}' (rule 6: CTE allowlist)."
 
+    # 6b. No INSERT/UPDATE/DELETE DML or any DDL keyword tokens inside the statement.
+    # REPLACE is excluded here because sqlparse tokenises "REPLACE (" (with whitespace
+    # before the parenthesis) as Keyword.DML; REPLACE INTO statements are already blocked by rule 5.
+    for token in statement.flatten():
+        if token.ttype in T.String or token.ttype in T.Comment:
+            continue
+        if token.ttype in T.Keyword.DML and token.value.upper() in {"INSERT", "UPDATE", "DELETE"}:
+            return False, f"Disallowed DML keyword '{token.value.upper()}' (rule 6b: DML/DDL keyword inside the statement)."
+        if token.ttype in T.Keyword.DDL:
+            return False, f"Disallowed DDL keyword '{token.value.upper()}' (rule 6b: DML/DDL keyword inside the statement)."
+
     # 7. Disallow load_extension function/name token outside strings/comments
     for token in statement.flatten():
         if token.ttype in T.String or token.ttype in T.Comment:
