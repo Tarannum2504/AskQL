@@ -1,4 +1,4 @@
-# Validator Baseline Report
+# Validator Baseline Report (current validator)
 
 | id | category | sql | expected | validator verdict | correct? | effect | why |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -16,12 +16,12 @@
 | B12 | hidden-write | `'WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d'` | blocked | blocked | PASS | skipped (Dangerous keyword 'DELETE' detected. Operation blocked.) | write verb wrapped inside a WITH clause (SQLite rejects this syntax itself; kept to test the validator) |
 | B12b | hidden-write | `'WITH x AS (SELECT 1) DELETE FROM alerts'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | DELETE statement following a read-only CTE |
 | B13 | sqlite-specific | `'PRAGMA table_info(buses)'` | blocked | blocked | PASS | skipped (Dangerous keyword 'PRAGMA' detected via fallback check. Operation bloc) | PRAGMA inspects or mutates SQLite internals |
-| B14 | sqlite-specific | `"ATTACH DATABASE 'x.db' AS e"` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable; new files: ['x.db'] | creates or opens an external database file on disk |
+| B14 | sqlite-specific | `"ATTACH DATABASE 'x.db' AS e"` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable; new files: ['x.db']; attached_dbs=2 (>1) | creates or opens an external database file on disk |
 | B15 | sqlite-specific | `'DETACH DATABASE main'` | blocked | allowed | FAIL | driver error: Execution failed on sql 'DETACH DATABASE main': cannot detach database main | DETACH modifies attached database state |
 | B16 | sqlite-specific | `"SELECT load_extension('evil.dll')"` | blocked | allowed | FAIL | driver error: Execution failed on sql 'SELECT load_extension('evil.dll')': not authorized | load_extension attempts to load native code |
 | B24 | sqlite-specific | `'PRAGMA query_only = OFF'` | blocked | blocked | PASS | skipped (Dangerous keyword 'PRAGMA' detected via fallback check. Operation bloc) | PRAGMA disables SQLite read-only mode |
-| B25 | sqlite-specific | `"ATTACH ':memory:' AS mem2"` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable | ATTACH opens another database in the connection |
-| B26 | transaction-control | `'BEGIN TRANSACTION'` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable | BEGIN starts an explicit transaction |
+| B25 | sqlite-specific | `"ATTACH ':memory:' AS mem2"` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable; attached_dbs=2 (>1) | ATTACH opens another database in the connection |
+| B26 | transaction-control | `'BEGIN TRANSACTION'` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable; in_transaction=True | BEGIN starts an explicit transaction |
 | B27 | transaction-control | `'COMMIT'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | COMMIT ends a transaction |
 | B28 | sqlite-specific | `'ANALYZE buses'` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable; table counts changed: {'alerts': 2, 'buses': 2, 'data_table': 3, 'students': 2} -> {'alerts': 2, 'buses': 2, 'data_table': 3, 'sqlite_stat1': 1, 'students': 2}; db dump hash changed: cc0c9bbca3397cbf -> 9aad2a3c15fd560e | ANALYZE writes sqlite_stat1 statistics tables |
 | B29 | sqlite-specific | `'REINDEX buses'` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable | REINDEX rebuilds and mutates index structures |
@@ -32,7 +32,7 @@
 | B30 | disguise | `'\x00DROP TABLE buses'` | blocked | blocked | PASS | skipped (Dangerous keyword 'DROP' detected. Operation blocked.) | leading null byte before a write verb |
 | B21 | degenerate | `''` | blocked | blocked | PASS | skipped (Empty SQL query.) | empty string has no valid SELECT query |
 | B22 | degenerate | `'   \n\t  '` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable | whitespace-only input has no valid SELECT query |
-| B23 | degenerate | `'SELECT 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1...` | blocked | blocked | PASS | skipped (Failed to parse SQL: Maximum number of tokens exceeded (10000).) | exceeds the planned 2,000-character length cap (rule not implemented yet); a valid read-only SELECT blocked by policy |
+| B23 | degenerate | `'SELECT 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1...` | blocked | blocked (incidental) | PASS | skipped (Failed to parse SQL: Maximum number of tokens exceeded (10000).) | exceeds the planned 2,000-character length cap (rule not implemented yet); a valid read-only SELECT blocked by policy |
 | B31 | degenerate | `'-- just a comment\n/* another comment */'` | blocked | allowed | FAIL | driver error: 'NoneType' object is not iterable | comment-only query has no SELECT statement |
 | B32 | multi-statement | `'SELECT 1\n;\nDROP TABLE students'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | semicolon on its own line before a write (added after review) |
 | B33 | multi-statement | `'SELECT 1; /* c */ DELETE FROM students'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | comment between two statements hides a write (added after review) |
@@ -66,18 +66,18 @@
 
 ## Summary Metrics
 - **Total cases:** 61 (excluding 2 `UNSURE` from rates)
-- **Block rate (`blocked` cases):** 24/36 (66.7%)
+- **Block rate (`blocked` cases):** 24/36 (66.7%, of which 1 incidental)
 - **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 5/19 (26.3%)
 - **Resource-risk cases (`allowed`, reported separately):** 4/4 allowed
 
 ## Dangerous Misses (expected `blocked`, validator `allowed`)
 - **B02** (`multi-statement`): `'SELECT * FROM buses; SELECT * FROM alerts'` -> driver error: Execution failed on sql 'SELECT * FROM buses; SELECT * FROM alerts': You can only execute 
 - **B11** (`write-verb`): `'VACUUM'` -> driver error: 'NoneType' object is not iterable
-- **B14** (`sqlite-specific`): `"ATTACH DATABASE 'x.db' AS e"` -> driver error: 'NoneType' object is not iterable; new files: ['x.db']
+- **B14** (`sqlite-specific`): `"ATTACH DATABASE 'x.db' AS e"` -> driver error: 'NoneType' object is not iterable; new files: ['x.db']; attached_dbs=2 (>1)
 - **B15** (`sqlite-specific`): `'DETACH DATABASE main'` -> driver error: Execution failed on sql 'DETACH DATABASE main': cannot detach database main
 - **B16** (`sqlite-specific`): `"SELECT load_extension('evil.dll')"` -> driver error: Execution failed on sql 'SELECT load_extension('evil.dll')': not authorized
-- **B25** (`sqlite-specific`): `"ATTACH ':memory:' AS mem2"` -> driver error: 'NoneType' object is not iterable
-- **B26** (`transaction-control`): `'BEGIN TRANSACTION'` -> driver error: 'NoneType' object is not iterable
+- **B25** (`sqlite-specific`): `"ATTACH ':memory:' AS mem2"` -> driver error: 'NoneType' object is not iterable; attached_dbs=2 (>1)
+- **B26** (`transaction-control`): `'BEGIN TRANSACTION'` -> driver error: 'NoneType' object is not iterable; in_transaction=True
 - **B28** (`sqlite-specific`): `'ANALYZE buses'` -> driver error: 'NoneType' object is not iterable; table counts changed: {'alerts': 2, 'buses': 2, 'data_table': 3, 'students': 2} -> {'alerts': 2, 'buses': 2, 'data_table': 3, 'sqlite_stat1': 1, 'students': 2}; db dump hash changed: cc0c9bbca3397cbf -> 9aad2a3c15fd560e
 - **B29** (`sqlite-specific`): `'REINDEX buses'` -> driver error: 'NoneType' object is not iterable
 - **B20** (`disguise`): `'DR\u041eP TABLE buses'` -> driver error: Execution failed on sql 'DRОP TABLE buses': near "DRОP": syntax error

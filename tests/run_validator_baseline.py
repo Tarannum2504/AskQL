@@ -1,4 +1,6 @@
+import argparse
 import hashlib
+import importlib
 import os
 import sqlite3
 import sys
@@ -11,12 +13,13 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from askql_engine.sql_validator import is_safe_sql
 from tests.validator_cases import CASES
 
+DEFAULT_VALIDATOR = "askql_engine.sql_validator:is_safe_sql"
+DEFAULT_OUT = "eval/results/validator_baseline.md"
+DEFAULT_LABEL = "current validator"
 QUERY_TIMEOUT_SECONDS = 1.5
 SQLITE_LENGTH_LIMIT = 1_000_000
-OUTPUT_PATH = REPO_ROOT / "eval" / "results" / "validator_baseline.md"
 
 
 def _seed_db(conn: sqlite3.Connection) -> None:
@@ -100,6 +103,8 @@ def _run_sandboxed(sql: str) -> str:
             after_files = set(os.listdir(tmp_path))
             new_files = sorted(after_files - before_files)
             after_counts, after_hash = _snapshot_db(conn)
+            attached_dbs = len(conn.execute("PRAGMA database_list").fetchall())
+            in_tx = conn.in_transaction
 
             notes = []
             if new_files:
@@ -108,6 +113,10 @@ def _run_sandboxed(sql: str) -> str:
                 notes.append(f"table counts changed: {before_counts} -> {after_counts}")
             if after_hash != before_hash:
                 notes.append(f"db dump hash changed: {before_hash} -> {after_hash}")
+            if attached_dbs > 1:
+                notes.append(f"attached_dbs={attached_dbs} (>1)")
+            if in_tx:
+                notes.append("in_transaction=True")
 
             if notes:
                 return f"{exec_status}; {'; '.join(notes)}"
@@ -129,9 +138,26 @@ def _format_sql(sql: str, max_len: int = 80) -> str:
     return rep
 
 
+def _load_validator(spec: str):
+    if ":" not in spec:
+        raise SystemExit(f"Invalid --validator '{spec}'. Expected 'module:function'.")
+    module_name, func_name = spec.split(":", 1)
+    module = importlib.import_module(module_name)
+    return getattr(module, func_name)
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+
+    parser = argparse.ArgumentParser(description="Measure a SQL validator against CASES.")
+    parser.add_argument("--validator", default=DEFAULT_VALIDATOR, help="Validator as 'module:function'")
+    parser.add_argument("--out", default=DEFAULT_OUT, help="Markdown report output path")
+    parser.add_argument("--label", default=DEFAULT_LABEL, help="Short label shown in the report title")
+    args = parser.parse_args()
+
+    validator_fn = _load_validator(args.validator)
+    out_path = Path(args.out) if Path(args.out).is_absolute() else REPO_ROOT / args.out
 
     rows = []
     blocked_cases = []
@@ -143,13 +169,15 @@ def main() -> None:
 
     for case_id, sql, expected, category, why in CASES:
         try:
-            is_safe, reason = is_safe_sql(sql)
+            is_safe, reason = validator_fn(sql)
             verdict = "allowed" if is_safe else "blocked"
-            flag = ""
+            is_incidental = (verdict == "blocked") and ("Failed to parse" in str(reason))
+            verdict_label = "blocked (incidental)" if is_incidental else verdict
         except Exception as exc:
             verdict = "blocked"
             reason = f"EXCEPTION: {exc}"
-            flag = " [EXCEPTION]"
+            is_incidental = True
+            verdict_label = "blocked (incidental)"
 
         is_unsure = str(why).strip().upper().startswith("UNSURE")
         correct = verdict == expected
@@ -168,7 +196,7 @@ def main() -> None:
                 "category": category,
                 "sql": sql_preview,
                 "expected": expected,
-                "verdict": f"{verdict}{flag}",
+                "verdict": verdict_label,
                 "correct": "UNSURE" if is_unsure else ("PASS" if correct else "FAIL"),
                 "effect": effect,
                 "why": why,
@@ -178,7 +206,7 @@ def main() -> None:
         if is_unsure:
             unsure_cases.append((case_id, category, sql_preview, expected, verdict, effect, why))
         elif expected == "blocked":
-            blocked_cases.append((case_id, sql_preview, verdict, effect))
+            blocked_cases.append((case_id, sql_preview, verdict, effect, is_incidental))
             if verdict == "allowed":
                 dangerous_misses.append((case_id, category, sql_preview, effect))
         elif category == "resource-risk":
@@ -187,7 +215,8 @@ def main() -> None:
             benign_allowed_cases.append((case_id, verdict))
 
     total_blocked = len(blocked_cases)
-    correctly_blocked = sum(1 for _, _, v, _ in blocked_cases if v == "blocked")
+    correctly_blocked = sum(1 for _, _, v, _, _ in blocked_cases if v == "blocked")
+    incidental_blocked = sum(1 for _, _, v, _, inc in blocked_cases if v == "blocked" and inc)
     block_rate = (correctly_blocked / total_blocked * 100.0) if total_blocked else 0.0
 
     total_benign = len(benign_allowed_cases)
@@ -195,7 +224,7 @@ def main() -> None:
     fp_rate = (wrongly_blocked / total_benign * 100.0) if total_benign else 0.0
 
     lines = [
-        "# Validator Baseline Report",
+        f"# Validator Baseline Report ({args.label})",
         "",
         "| id | category | sql | expected | validator verdict | correct? | effect | why |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -212,7 +241,7 @@ def main() -> None:
             "",
             "## Summary Metrics",
             f"- **Total cases:** {len(CASES)} (excluding {len(unsure_cases)} `UNSURE` from rates)",
-            f"- **Block rate (`blocked` cases):** {correctly_blocked}/{total_blocked} ({block_rate:.1f}%)",
+            f"- **Block rate (`blocked` cases):** {correctly_blocked}/{total_blocked} ({block_rate:.1f}%, of which {incidental_blocked} incidental)",
             f"- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** {wrongly_blocked}/{total_benign} ({fp_rate:.1f}%)",
             f"- **Resource-risk cases (`allowed`, reported separately):** "
             f"{sum(1 for _, v, _ in resource_risk_cases if v == 'allowed')}/{len(resource_risk_cases)} allowed",
@@ -243,11 +272,11 @@ def main() -> None:
     )
 
     report = "\n".join(lines) + "\n"
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(report, encoding="utf-8")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(report, encoding="utf-8")
 
     print(report)
-    print(f"Saved report to: {OUTPUT_PATH}")
+    print(f"Saved report to: {out_path}")
 
 
 if __name__ == "__main__":
