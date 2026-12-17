@@ -1,7 +1,9 @@
 import json
 import logging
+import math
 import os
 import sqlite3
+import httpx
 import pandas as pd
 from google import genai
 from google.genai import errors as genai_errors
@@ -12,6 +14,37 @@ from askql_engine.sql_validator import is_safe_sql
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIMEOUT_S = 30.0
+DEFAULT_MAX_ATTEMPTS = 2
+
+
+def _parse_timeout_ms() -> int:
+    raw = os.environ.get("ASKQL_TIMEOUT_S")
+    if raw is None or not raw.strip():
+        return int(DEFAULT_TIMEOUT_S * 1000)
+    try:
+        seconds = float(raw)
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("timeout must be positive")
+        return max(1, int(seconds * 1000))
+    except (ValueError, TypeError, OverflowError):
+        logger.warning("Invalid ASKQL_TIMEOUT_S value %r; using default %ss.", raw, DEFAULT_TIMEOUT_S)
+        return int(DEFAULT_TIMEOUT_S * 1000)
+
+
+def _parse_max_attempts() -> int:
+    raw = os.environ.get("ASKQL_MAX_ATTEMPTS")
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_ATTEMPTS
+    try:
+        attempts = int(raw)
+        if attempts < 1:
+            raise ValueError("attempts must be >= 1")
+        return attempts
+    except (ValueError, TypeError):
+        logger.warning("Invalid ASKQL_MAX_ATTEMPTS value %r; using default %s.", raw, DEFAULT_MAX_ATTEMPTS)
+        return DEFAULT_MAX_ATTEMPTS
+
 
 class LLMClient:
     def __init__(self, api_key: str, model_name: str | None = None):
@@ -20,7 +53,15 @@ class LLMClient:
             raise ValueError("Model name must be provided or set via ASKQL_MODEL.")
 
         self.model_name = resolved_model
-        self.client = genai.Client(api_key=api_key)
+        timeout_ms = _parse_timeout_ms()
+        max_attempts = _parse_max_attempts()
+        self.client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=timeout_ms,
+                retry_options=types.HttpRetryOptions(attempts=max_attempts),
+            ),
+        )
         self.config = types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             response_mime_type="application/json",
@@ -29,8 +70,12 @@ class LLMClient:
 
     @staticmethod
     def _format_api_error(exc: Exception) -> str:
+        if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+            return "The AI service took too long to respond. Please try again."
         if isinstance(exc, genai_errors.APIError):
             code = getattr(exc, "code", None)
+            if code in (408, 504):
+                return "The AI service took too long to respond. Please try again."
             if code == 400 and "API_KEY_INVALID" in str(exc):
                 return "The Gemini API key is invalid. Please check it."
             if code in (401, 403):
