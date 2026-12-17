@@ -6,6 +6,7 @@ import pandas as pd
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from askql_engine.db_guard import run_read_query
 from askql_engine.prompt_engine import SYSTEM_PROMPT, build_prompt
 from askql_engine.sql_validator import is_safe_sql
 
@@ -101,7 +102,7 @@ class LLMClient:
                 
             # 2. Execute SQL
             try:
-                df = pd.read_sql(sql, sqlite_conn)
+                df = run_read_query(sqlite_conn, sql)
                 # Success!
                 return df, llm_response, None
             except Exception as e:

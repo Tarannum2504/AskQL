@@ -7,6 +7,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import time
 from askql_engine.schema_mapper import extract_schema
+from askql_engine.db_guard import harden_connection
 from askql_engine.llm_client import LLMClient
 from askql_engine.visualization_engine import generate_visualization
 
@@ -258,6 +259,7 @@ ICON_SEARCH = '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11"
 def load_data_to_sqlite(df):
     conn = sqlite3.connect(':memory:', check_same_thread=False)
     df.to_sql('data_table', conn, index=False, if_exists='replace')
+    harden_connection(conn)
     return conn
 
 # --- Session State ---

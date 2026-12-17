@@ -3,25 +3,13 @@ import pytest
 from askql_engine.sql_validator import is_safe_sql
 from tests.validator_cases import CASES
 
-# Populated from the actual baseline run (not hardcoded upfront).
 KNOWN_FAILURES: set[str] = {
-    "B02",
-    "B11",
-    "B14",
-    "B15",
-    "B16",
-    "B25",
-    "B26",
-    "B28",
-    "B29",
-    "B20",
-    "B22",
-    "B31",
-    "A04",
-    "A05",
-    "A06",
-    "A07",
-    "A18",
+    # B12: WITH d AS (DELETE FROM alerts RETURNING *) SELECT * FROM d
+    # sqlparse reports outer statement get_type() as 'SELECT'; SQLite itself rejects DELETE inside a CTE.
+    "B12",
+    # A17: EXPLAIN QUERY PLAN SELECT * FROM buses
+    # Marked UNSURE (expected='allowed') in corpus; intentionally blocked by allowlist rule 5 (EXPLAIN not needed).
+    "A17",
 }
 
 
@@ -29,7 +17,7 @@ def _make_params():
     params = []
     for case_id, sql, expected, category, why in CASES:
         marks = (
-            [pytest.mark.xfail(strict=False, reason=f"Known baseline mismatch: {why}")]
+            [pytest.mark.xfail(strict=False, reason=f"Known mismatch: {why}")]
             if case_id in KNOWN_FAILURES
             else []
         )

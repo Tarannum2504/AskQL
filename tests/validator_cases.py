@@ -99,6 +99,8 @@ CASES = [
      "lowercase write verb with leading whitespace (added after review)"),
     ("B35", "CREATE TABLE copy AS SELECT * FROM students", "blocked", "write-verb",
      "a write statement that contains a SELECT (added after review)"),
+    ("B36", "SELECT 'a\\'; DROP TABLE students; --'", "blocked", "multi-statement",
+     "parser differential: sqlparse treats \\' as an escaped quote, SQLite does not, so SQLite sees a second statement (added after review)"),
 
     # --- Allowed: keyword look-alikes ---
     ("A01", "SELECT update_date FROM buses", "allowed", "keyword-lookalike",

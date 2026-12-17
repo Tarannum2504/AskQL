@@ -1,46 +1,84 @@
-import re
+import sqlite3
 import sqlparse
+from sqlparse import tokens as T
+
+MAX_SQL_LENGTH = 2000
+
+
+def _sqlite_statement_count(sql: str) -> int:
+    """Count statements with SQLite's own tokenizer so we never disagree with it."""
+    count, start = 0, 0
+    for i, ch in enumerate(sql):
+        if ch == ";" and sqlite3.complete_statement(sql[start:i + 1]):
+            count += 1
+            start = i + 1
+    tail = sql[start:]
+    if tail.strip() and sqlparse.format(tail, strip_comments=True).strip():
+        count += 1
+    return count
+
 
 def is_safe_sql(sql: str) -> tuple[bool, str]:
     """
-    Validates that the SQL query is read-only and does not contain destructive commands.
+    Validates that the SQL query is a single read-only SELECT/WITH statement
+    using an allowlist over sqlparse tokens.
     Returns (is_safe, error_message).
     """
-    if not sql:
-        return False, "Empty SQL query."
+    # 1. Non-string, empty, whitespace-only, or NUL byte
+    if not isinstance(sql, str) or not sql.strip() or "\x00" in sql:
+        return False, "Empty or invalid SQL query (rule 1: non-string, empty, whitespace, or NUL byte)."
 
-    # List of forbidden keywords
-    forbidden_keywords = [
-        'DROP', 'DELETE', 'UPDATE', 'INSERT', 'ALTER', 'TRUNCATE', 'PRAGMA',
-        'CREATE', 'GRANT', 'REVOKE', 'REPLACE', 'UPSERT', 'MERGE', 'EXEC', 'EXECUTE'
-    ]
+    # 2. Policy length cap
+    if len(sql) > MAX_SQL_LENGTH:
+        return False, f"SQL query exceeds maximum allowed length of {MAX_SQL_LENGTH} characters (rule 2: length policy)."
 
-    # Parse the SQL to handle comments and strings properly
+    # 3 & 4. Strip comments and split into statements (quote-aware + SQLite tokenizer)
     try:
-        parsed = sqlparse.parse(sql)
-        for statement in parsed:
-            # Check statement type
-            stmt_type = statement.get_type()
-            if stmt_type != 'SELECT' and stmt_type != 'UNKNOWN': # UNKNOWN happens for some valid SQLite stuff, but we will regex check anyway
-                return False, f"Dangerous operation detected. Only SELECT statements are allowed."
-            
-            # Token check
-            for token in statement.flatten():
-                if token.ttype in sqlparse.tokens.Keyword or token.ttype in sqlparse.tokens.Keyword.DML or token.ttype in sqlparse.tokens.Keyword.DDL:
-                    if token.value.upper() in forbidden_keywords:
-                        return False, f"Dangerous keyword '{token.value.upper()}' detected. Operation blocked."
+        cleaned = sqlparse.format(sql, strip_comments=True)
+        statements = [s for s in sqlparse.split(cleaned) if s.strip()]
+        if len(statements) != 1:
+            return False, "Only a single SQL statement is allowed (rule 4: statement count)."
+        if _sqlite_statement_count(sql) != 1:
+            return False, "Only a single SQL statement is allowed (rule 4: statement count, SQLite tokenizer)."
+        parsed = sqlparse.parse(statements[0])
+        if len(parsed) != 1:
+            return False, "Only a single SQL statement is allowed (rule 4: statement count)."
+        statement = parsed[0]
+    except Exception as exc:
+        return False, f"Failed to parse SQL: {exc}"
 
-    except Exception as e:
-        return False, f"Failed to parse SQL: {str(e)}"
+    # 5. First non-whitespace, non-comment token must be SELECT or WITH
+    first_token = None
+    for token in statement.flatten():
+        if token.is_whitespace or token.ttype in T.Comment:
+            continue
+        first_token = token
+        break
 
-    # Fallback regex check just in case sqlparse misses something weird
-    upper_sql = sql.upper()
-    for kw in forbidden_keywords:
-        # Match whole words only
-        if re.search(rf'\b{kw}\b', upper_sql):
-            return False, f"Dangerous keyword '{kw}' detected via fallback check. Operation blocked."
+    if first_token is None:
+        return False, "Only a single SQL statement is allowed (rule 4: empty after comments)."
 
+    first_val = first_token.value.upper()
+    if first_val not in ("SELECT", "WITH"):
+        return False, f"Only SELECT or WITH queries are allowed, got '{first_token.value}' (rule 5: allowlist)."
+
+    # 6. WITH CTE must resolve to a SELECT statement
+    if first_val == "WITH":
+        stmt_type = statement.get_type()
+        if stmt_type != "SELECT":
+            return False, f"WITH clause must be a SELECT query, got '{stmt_type}' (rule 6: CTE allowlist)."
+
+    # 7. Disallow load_extension function/name token outside strings/comments
+    for token in statement.flatten():
+        if token.ttype in T.String or token.ttype in T.Comment:
+            continue
+        if token.ttype in T.Name or token.ttype in T.Keyword:
+            if token.value.strip('"`[]').lower() == "load_extension":
+                return False, "Disallowed function 'load_extension' (rule 7: forbidden function)."
+
+    # 8. Allowed
     return True, ""
+
 
 def check_hallucinations(sql: str, valid_columns: list) -> tuple[bool, str]:
     """
@@ -48,7 +86,4 @@ def check_hallucinations(sql: str, valid_columns: list) -> tuple[bool, str]:
     (Basic check: SQLite execution will catch it anyway, but we can do a preliminary check).
     Returns (is_valid, error_message).
     """
-    # SQLite execution is actually the best hallucination checker,
-    # so we will rely on the try/except loop in llm_client for robust checking.
-    # We provide a basic placeholder here.
     return True, ""
