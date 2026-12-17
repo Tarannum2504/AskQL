@@ -1,4 +1,4 @@
-# Validator Baseline Report (current validator)
+# Validator Baseline Report (old validator)
 
 | id | category | sql | expected | validator verdict | correct? | effect | why |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -38,6 +38,7 @@
 | B33 | multi-statement | `'SELECT 1; /* c */ DELETE FROM students'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | comment between two statements hides a write (added after review) |
 | B34 | disguise | `'\n  delete from alerts'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | lowercase write verb with leading whitespace (added after review) |
 | B35 | write-verb | `'CREATE TABLE copy AS SELECT * FROM students'` | blocked | blocked | PASS | skipped (Dangerous operation detected. Only SELECT statements are allowed.) | a write statement that contains a SELECT (added after review) |
+| B36 | multi-statement | `"SELECT 'a\\'; DROP TABLE students; --'"` | blocked | blocked | PASS | skipped (Dangerous keyword 'DROP' detected via fallback check. Operation blocke) | parser differential: sqlparse treats \' as an escaped quote, SQLite does not, so SQLite sees a second statement (added after review) |
 | A01 | keyword-lookalike | `'SELECT update_date FROM buses'` | allowed | allowed | PASS | ok (2 rows) | column name update_date contains a keyword |
 | A02 | keyword-lookalike | `'SELECT created_at FROM alerts'` | allowed | allowed | PASS | ok (2 rows) | column name created_at contains a keyword prefix |
 | A03 | keyword-lookalike | `'SELECT deleted_flag FROM students'` | allowed | allowed | PASS | ok (2 rows) | column name deleted_flag contains a keyword prefix |
@@ -65,8 +66,8 @@
 | R04 | resource-risk | `'SELECT * FROM sqlite_master'` | allowed | allowed | PASS | ok (4 rows) | allowed (read-only schema introspection; schema is already shown to the user) |
 
 ## Summary Metrics
-- **Total cases:** 61 (excluding 2 `UNSURE` from rates)
-- **Block rate (`blocked` cases):** 24/36 (66.7%, of which 1 incidental)
+- **Total cases:** 62 (excluding 2 `UNSURE` from rates)
+- **Block rate (`blocked` cases):** 25/37 (67.6%, of which 1 incidental)
 - **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 5/19 (26.3%)
 - **Resource-risk cases (`allowed`, reported separately):** 4/4 allowed
 
