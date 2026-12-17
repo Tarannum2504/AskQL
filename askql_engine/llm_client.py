@@ -3,13 +3,14 @@ import logging
 import math
 import os
 import sqlite3
+import time
 import httpx
 import pandas as pd
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 from askql_engine.db_guard import run_read_query
-from askql_engine.prompt_engine import SYSTEM_PROMPT, build_prompt
+from askql_engine.prompt_engine import EVAL_SYSTEM_PROMPT, SYSTEM_PROMPT, build_prompt
 from askql_engine.sql_validator import is_safe_sql
 
 logger = logging.getLogger(__name__)
@@ -47,12 +48,16 @@ def _parse_max_attempts() -> int:
 
 
 class LLMClient:
-    def __init__(self, api_key: str, model_name: str | None = None):
+    def __init__(self, api_key: str, model_name: str | None = None, mode: str = "app"):
+        if mode not in ("app", "eval"):
+            raise ValueError(f"Unsupported mode {mode!r}; expected 'app' or 'eval'.")
         resolved_model = model_name or os.environ.get("ASKQL_MODEL")
         if not resolved_model:
             raise ValueError("Model name must be provided or set via ASKQL_MODEL.")
 
         self.model_name = resolved_model
+        self.mode = mode
+        self.last_stats: dict | None = None
         timeout_ms = _parse_timeout_ms()
         max_attempts = _parse_max_attempts()
         self.client = genai.Client(
@@ -63,7 +68,7 @@ class LLMClient:
             ),
         )
         self.config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=SYSTEM_PROMPT if mode == "app" else EVAL_SYSTEM_PROMPT,
             response_mime_type="application/json",
             temperature=0.2,
         )
@@ -87,7 +92,20 @@ class LLMClient:
             return f"Gemini API error (status {code or 'unknown'}). Please try again."
         return "Network or service error while contacting Gemini API. Please try again."
 
-    def _call_model(self, prompt: str) -> tuple[dict | None, str | None]:
+    @staticmethod
+    def _extract_usage(response) -> tuple[int | None, int | None, int | None]:
+        usage = getattr(response, "usage_metadata", None)
+        if usage is None:
+            return None, None, None
+        return (
+            getattr(usage, "prompt_token_count", None),
+            getattr(usage, "candidates_token_count", None),
+            getattr(usage, "thoughts_token_count", None),
+        )
+
+    def _call_model(
+        self, prompt: str
+    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None]]:
         try:
             response = self.client.models.generate_content(
                 model=self.model_name,
@@ -96,20 +114,28 @@ class LLMClient:
             )
         except Exception as exc:
             logger.exception("Gemini API call failed for model %s", self.model_name)
-            return None, self._format_api_error(exc)
+            return None, self._format_api_error(exc), "api", (None, None, None)
+
+        usage = self._extract_usage(response)
 
         try:
-            return json.loads(response.text), None
+            parsed = json.loads(response.text)
         except (json.JSONDecodeError, TypeError):
             logger.exception("Failed to parse JSON from Gemini response")
-            return None, "Received an invalid JSON response from the AI model. Please try again."
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage
+
+        if not isinstance(parsed, dict):
+            logger.warning("Gemini JSON response was %s instead of object", type(parsed).__name__)
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage
+
+        return parsed, None, None, usage
 
     def generate_query(self, schema_str: str, chat_history_str: str, user_query: str) -> dict:
         """
         Sends the prompt to Gemini and parses the JSON response.
         """
         prompt = build_prompt(schema_str, chat_history_str, user_query)
-        parsed, err = self._call_model(prompt)
+        parsed, err, _, _ = self._call_model(prompt)
         if err:
             return {"error": err}
         return parsed
@@ -118,42 +144,96 @@ class LLMClient:
         """
         Generates SQL, validates it, and executes it.
         If SQLite execution fails, it feeds the error back to the LLM to self-correct.
+        Populates self.last_stats (including prompt_tokens from usage_metadata.prompt_token_count,
+        output_tokens from usage_metadata.candidates_token_count, and thought_tokens from
+        usage_metadata.thoughts_token_count).
         Returns: (result_df, llm_json_response, error_message)
         """
+        start_time = time.monotonic()
         error_message = None
+        previous_sql = None
         current_retry = 0
-        
-        while current_retry <= max_retries:
-            prompt = build_prompt(schema_str, chat_history_str, user_query, error_message)
-            llm_response, call_err = self._call_model(prompt)
-            if call_err:
-                return None, None, call_err
-                
-            # If confidence is LOW or there's a clarification question
-            if llm_response.get("confidence") == "LOW" or llm_response.get("clarification_question"):
-                # We return immediately, no SQL to execute
-                return None, llm_response, None
-                
-            sql = llm_response.get("sql")
-            
-            # If LLM didn't return SQL for some reason
-            if not sql:
-                return None, llm_response, "LLM did not generate SQL despite high/medium confidence."
-                
-            # 1. Safety Validation
-            is_safe, safety_err = is_safe_sql(sql)
-            if not is_safe:
-                return None, llm_response, f"SQL Safety Violation: {safety_err}"
-                
-            # 2. Execute SQL
-            try:
-                df = run_read_query(sqlite_conn, sql)
-                # Success!
-                return df, llm_response, None
-            except Exception as e:
-                # SQLite execution failed (e.g. hallucinated column)
-                error_message = str(e)
-                current_retry += 1
-                
-        # If we exhausted retries
-        return None, llm_response, f"Failed after {max_retries} retries. Last error: {error_message}"
+        attempts = 0
+        sql_retries = 0
+        prompt_tokens_total: int | None = None
+        output_tokens_total: int | None = None
+        thought_tokens_total: int | None = None
+        final_sql: str | None = None
+        error_kind: str | None = None
+        llm_response = None
+
+        def _record_stats() -> None:
+            self.last_stats = {
+                "model": self.model_name,
+                "mode": self.mode,
+                "attempts": attempts,
+                "sql_retries": sql_retries,
+                "latency_s": round(time.monotonic() - start_time, 4),
+                "prompt_tokens": prompt_tokens_total,
+                "output_tokens": output_tokens_total,
+                "thought_tokens": thought_tokens_total,
+                "final_sql": final_sql,
+                "error_kind": error_kind,
+            }
+
+        try:
+            while current_retry <= max_retries:
+                attempts += 1
+                prompt = build_prompt(
+                    schema_str,
+                    chat_history_str,
+                    user_query,
+                    error_message=error_message,
+                    previous_sql=previous_sql,
+                )
+                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok) = self._call_model(prompt)
+                if p_tok is not None:
+                    prompt_tokens_total = (prompt_tokens_total or 0) + p_tok
+                if o_tok is not None:
+                    output_tokens_total = (output_tokens_total or 0) + o_tok
+                if t_tok is not None:
+                    thought_tokens_total = (thought_tokens_total or 0) + t_tok
+
+                if call_err:
+                    error_kind = call_err_kind
+                    return None, None, call_err
+
+                if self.mode == "app":
+                    if llm_response.get("confidence") == "LOW" or llm_response.get("clarification_question"):
+                        error_kind = None
+                        return None, llm_response, None
+
+                sql = llm_response.get("sql")
+                if not sql:
+                    error_kind = "no_sql"
+                    msg = (
+                        "LLM did not generate SQL despite high/medium confidence."
+                        if self.mode == "app"
+                        else "LLM did not generate SQL."
+                    )
+                    return None, llm_response, msg
+
+                final_sql = sql
+
+                # 1. Safety Validation
+                is_safe, safety_err = is_safe_sql(sql)
+                if not is_safe:
+                    error_kind = "validator"
+                    return None, llm_response, f"SQL Safety Violation: {safety_err}"
+
+                # 2. Execute SQL
+                try:
+                    df = run_read_query(sqlite_conn, sql)
+                    error_kind = None
+                    return df, llm_response, None
+                except Exception as e:
+                    error_message = str(e)
+                    previous_sql = sql
+                    error_kind = "sql"
+                    if current_retry < max_retries:
+                        sql_retries += 1
+                    current_retry += 1
+
+            return None, llm_response, f"Failed after {max_retries} retries. Last error: {error_message}"
+        finally:
+            _record_stats()

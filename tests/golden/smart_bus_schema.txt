@@ -1,0 +1,39 @@
+Table: "alerts" (10 rows)
+Columns:
+  - "alert_id" (INTEGER) [PRIMARY KEY]
+  - "bus_id" (INTEGER) -> "buses"("bus_id")
+  - "smoke_level" (REAL) [NOT NULL]
+  - "safety_status" (TEXT) [NOT NULL]
+Sample Data (up to 3 rows):
+| "alert_id" | "bus_id" | "smoke_level" | "safety_status" |
+| --- | --- | --- | --- |
+| 1 | 1 | 0.05 | Safe |
+| 2 | 2 | 0.85 | Warning |
+| 3 | 3 | 0.12 | Safe |
+
+Table: "buses" (10 rows)
+Columns:
+  - "bus_id" (INTEGER) [PRIMARY KEY]
+  - "route" (TEXT) [NOT NULL]
+  - "total_seats" (INTEGER) [NOT NULL]
+  - "occupied_seats" (INTEGER) [NOT NULL]
+  - "driver_name" (TEXT) [NOT NULL]
+Sample Data (up to 3 rows):
+| "bus_id" | "route" | "total_seats" | "occupied_seats" | "driver_name" |
+| --- | --- | --- | --- | --- |
+| 1 | Route A - Downtown | 50 | 45 | John Doe |
+| 2 | Route B - North Side | 40 | 20 | Jane Smith |
+| 3 | Route C - East Valley | 60 | 55 | Mike Johnson |
+
+Table: "students" (25 rows)
+Columns:
+  - "student_id" (INTEGER) [PRIMARY KEY]
+  - "name" (TEXT) [NOT NULL]
+  - "bus_id" (INTEGER) -> "buses"("bus_id")
+  - "stop_name" (TEXT) [NOT NULL]
+Sample Data (up to 3 rows):
+| "student_id" | "name" | "bus_id" | "stop_name" |
+| --- | --- | --- | --- |
+| 101 | Alice Gupta | 1 | Station 1 |
+| 102 | Bob Sharma | 1 | Station 2 |
+| 103 | Charlie Verma | 2 | North Gate |

@@ -6,10 +6,11 @@ import re
 import plotly.express as px
 import plotly.graph_objects as go
 import time
-from askql_engine.schema_mapper import extract_schema
-from askql_engine.db_guard import harden_connection
+from askql_engine.data_loader import dataframes_to_sqlite, prepare_connection, sanitize_table_name
 from askql_engine.llm_client import LLMClient
 from askql_engine.visualization_engine import generate_visualization
+
+cached_visualization = st.cache_data(generate_visualization)
 
 # --- Page Configuration ---
 st.set_page_config(
@@ -255,13 +256,6 @@ ICON_TABLE = '<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width=
 ICON_REFRESH = '<svg class="svg-icon" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"></polyline><polyline points="23 20 23 14 17 14"></polyline><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"></path></svg>'
 ICON_SEARCH = '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>'
 
-# --- Database Management ---
-def load_data_to_sqlite(df):
-    conn = sqlite3.connect(':memory:', check_same_thread=False)
-    df.to_sql('data_table', conn, index=False, if_exists='replace')
-    harden_connection(conn)
-    return conn
-
 # --- Session State ---
 if 'history' not in st.session_state:
     st.session_state.history = []
@@ -335,8 +329,9 @@ with col_main:
             else:
                 df = pd.read_excel(uploaded_file)
                 
-            conn = load_data_to_sqlite(df)
-            schema_str = extract_schema(df)
+            table_name = sanitize_table_name(uploaded_file.name)
+            conn = dataframes_to_sqlite({table_name: df})
+            schema_str = prepare_connection(conn)
             
             # --- Dataset Overview KPIs ---
             kpi_cols = st.columns(3)
@@ -469,7 +464,7 @@ with col_main:
                 selected_chart = st.selectbox("Select Chart Type", chart_options, index=default_idx)
                 st.markdown("<p style='font-size:0.8rem; color:#8b949e;'>You can change the chart type using the dropdown above without re-running the AI.</p>", unsafe_allow_html=True)
                 
-                fig = generate_visualization(result_df, selected_chart, res.get("x_axis"), res.get("y_axis"))
+                fig = cached_visualization(result_df, selected_chart, res.get("x_axis"), res.get("y_axis"))
                 if fig:
                     st.plotly_chart(fig, use_container_width=True)
                 else:

@@ -1,8 +1,6 @@
 import plotly.express as px
 import pandas as pd
-import streamlit as st
 
-@st.cache_data
 def generate_visualization(df: pd.DataFrame, chart_type: str, x_axis: str = None, y_axis: str = None):
     """
     Generates a Plotly figure with robust column detection, fallback logic,

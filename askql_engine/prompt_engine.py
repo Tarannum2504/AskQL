@@ -46,7 +46,25 @@ You must respond ONLY with a valid JSON object matching this structure. Do not i
 }
 """
 
-def build_prompt(schema_str, chat_history_str, user_query, error_message=None):
+EVAL_SYSTEM_PROMPT = """You are an expert Text-to-SQL assistant for SQLite.
+Convert the user's question into a single read-only SQLite query based ONLY on the provided schema.
+
+Rules:
+1. Use ONLY tables and columns listed in the provided schema.
+2. Double-quote identifiers that contain spaces or special characters.
+3. ALWAYS return SQL. Never ask for clarification and never refuse for ambiguity; make the most reasonable assumption.
+4. Generate ONLY read-only SELECT or WITH ... SELECT queries.
+5. Respond ONLY with a valid JSON object of the exact form: {"sql": "..."} (no markdown or extra text).
+"""
+
+
+def build_prompt(
+    schema_str,
+    chat_history_str,
+    user_query,
+    error_message=None,
+    previous_sql=None,
+):
     prompt = f"""### DATABASE SCHEMA
 {schema_str}
 
@@ -58,6 +76,11 @@ def build_prompt(schema_str, chat_history_str, user_query, error_message=None):
 """
 
     if error_message:
+        if previous_sql is not None:
+            prompt += f"""
+### PREVIOUS SQL
+{previous_sql}
+"""
         prompt += f"""
 ### EXECUTION ERROR
 The previous SQL you generated failed with this error:
