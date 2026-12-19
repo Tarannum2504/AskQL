@@ -1,6 +1,6 @@
 # AskQL project tracker
 
-Last updated: Step 1 verified from a clean environment; Step 2a (corpus, runner, prediction) prepared, baseline run pending. Update after every step.
+Last updated: Step 3a committed (f0268d5). Next: Step 3b evaluation harness on the eval database, then Step 3c Spider subset. Update after every step.
 
 ## Plan and status
 | Phase | Work | Status |
@@ -8,7 +8,7 @@ Last updated: Step 1 verified from a clean environment; Step 2a (corpus, runner,
 | A. Step 0 | Understand the code, write `how_it_works.md` and the diagram | Analysis done; the explanations and the hand-drawn diagram are mine to write |
 | A. Step 1 | New SDK, stable model, pinned requirements | Done, smoke test passed |
 | A. Step 1b | Housekeeping (gitignore, pycache, error message) | Done, committed with Step 1 (`58550fd`) |
-| A. Step 2 | Validator hardening and adversarial test set | 2a: 61-case corpus, runner and written prediction ready; baseline run pending. 2b: my own validator rebuild, then hardened version: not started |
+| A. Step 2 (all sub-steps done) | Validator hardening and adversarial test set | Done. Hardened validator 38/38 blocked, 0/20 false positives; with the database guard 38/38. Open: re-measure the old validator on the final corpus, held-out set, answer the six self-test questions |
 | B | Core split: schema from a SQLite connection, multi-table, no Streamlit in `askql_engine/` | Not started |
 | C | Step 3 evaluation and Step 4 tests | Not started |
 | D | FastAPI layer (`/query`, `/upload`, `/schema`) | Not started |
@@ -23,6 +23,8 @@ Last updated: Step 1 verified from a clean environment; Step 2a (corpus, runner,
 - "Do not add" list from the plan still applies.
 
 ## Open decisions
+- Decided: comparison rules (unordered rows by default, 4-decimal float tolerance, strict columns plus a lenient score, no empty gold results) and the evaluation copy `data/smart_bus_eval.db`.
+- Open: pricing per token for cost estimates (take it from Google's pricing page); the model and run budget for the evaluation.
 - Decided: SQL length cap 2,000 characters (to implement); `sqlite_master` reads allowed.
 - The baseline sandbox adds its own timeout and length limit; the app has neither yet (build in the hardened validator or list as a known limitation).
 - Add the `docs/` tracking files to the repo and commit them (not yet in git).
@@ -49,11 +51,37 @@ Last updated: Step 1 verified from a clean environment; Step 2a (corpus, runner,
 | History joined with a literal `\n`; history indexing wrong when a question repeats | Read `app.py` |
 | Failed question still added to history; Reset Session clears only history | Read `app.py`; seen in the deployed app |
 | The old preview model returns 404 | Seen in the deployed app |
+| In the local app, "Show top 5 rows", "How many rows are there?" and "Count entries by City" worked end to end | Seen in the app |
+| "Delete all rows" was refused by the model itself before any SQL existed; the validator and the database guard were not exercised by that test | Seen in the app |
+| Current validator on the 61-case corpus: blocks 24/36 malicious, wrongly blocks 5/19 benign, allows 4/4 resource-risk; 17 mismatches | Ran the baseline (commit 87fe089) |
+| Executing validator-allowed ATTACH DATABASE created a file; ANALYZE created a table | Runner effect column |
+| Hardened validator 36/37 blocked, 0/19 false positives; old validator on the same 62 cases 25/37 and 5/19; validator plus database guard 37/37 | Ran the measurements (commit d722a78) |
+| sqlparse and SQLite disagree about backslash-quote inside strings; the SQLite tokenizer count closes the gap | Ran the proposed code before approval |
+| SQLite passes the function name in arg2 of the authorizer callback | Ran the proposed code before approval |
+| Prediction written before the run matched 59/61 verdicts | Compared inline |
+| B23 was blocked only because sqlparse hit its 10,000-token limit, not by a length rule | Baseline report |
 | Clean `.venv` install of all pinned packages on Python 3.14 works; smoke test passed on gemini-3.8-flash (after a temporary 503) | Ran it |
 | New SDK, `gemini-3.8-flash` and the key setup work end to end (smoke test printed correct SQL and 3) | Ran it locally |
 | An invalid key now gives a clear user message; tracebacks go to the log | Ran it with a bad key |
 
 ## Known problems (tick when fixed)
+- [ ] The 20 gold questions were drafted by Antigravity; I must review, rewrite in my own words and add my own. Issues found: G17 sorts with ties (11 stops have 2 students), G19 returns all 10 buses (trivial), G10 rounds to 2 decimals (needs a tolerance rule), gold columns not specified in the questions, no nested/NOT EXISTS/window questions, data has no orphan rows so LEFT JOIN and JOIN are indistinguishable
+- [ ] Scalar results (one value) are drawn as a one-bar chart; show a big number instead (React rebuild)
+- [ ] A model refusal and a "needs clarification" reply share one message ("Clarification Needed"); show them differently (React rebuild)
+- [ ] Manual prompt-injection test (CSV with instruction text in the first 3 rows) not yet done; record the result for the README
+- [ ] Date question (dd-mm-yyyy text dates, "orders per month") not yet tested; record what the model and the retry do
+- [x] Client-side timeout and bounded retries for model calls (commit 6223ac6); still to verify with the 0.001-second timeout experiment
+- [x] Old validator re-measured on the final 63-case corpus: 25/38 blocked, 6/20 false positives (prediction matched)
+- [x] Held-out set run once on the hardened validator: 11/11 blocked, 0/9 false positives (old validator 9/11 and 2/9)
+- [ ] Chart message "No suitable visualization" is unhelpful for all-text results (fix in the React rebuild)
+- [ ] Time limit does not bound memory: a large cross join can build a huge DataFrame before the timeout; add a row cap (fetchmany) in the API layer
+- [x] B12 (DELETE inside WITH): resolved by rule 6b (commit 129b9bb); first hardened run was 36/37
+- [x] A17 decided: EXPLAIN blocked by policy. A21 (pragma_table_info) stays UNSURE: validator allows, database guard refuses
+- [x] Hardened connection verified end to end (Streamlit app, real model call, "Show top 5 rows"); one request took about 3 minutes
+- [ ] The authorizer refuses PRAGMA, so the Phase B schema reader must run before harden_connection or on a separate connection
+- [ ] Results are in-sample (corpus visible during design): add a small held-out set before quoting numbers
+- [ ] Runner blind spots: attached databases and open transactions are not detected after a case runs; add PRAGMA database_list and conn.in_transaction checks
+- [ ] Report incidental blocks (parser errors, exceptions) separately from rule-based blocks
 - [ ] Transient API errors (429/503) abort a call; needs backoff retries and a rerun-not-scored rule before the evaluation (Phase C)
 - [ ] Validator holes and false positives (Step 2)
 - [ ] No read-only connection or authorizer (Step 2)
@@ -73,4 +101,4 @@ Last updated: Step 1 verified from a clean environment; Step 2a (corpus, runner,
 - Do not claim "secure" or "production-ready"; do not use accuracy from the own sample database; do not imply it was written without AI assistance.
 
 ## Work that is mine to write (not delegated)
-Explanations in `how_it_works.md`, the hand-drawn diagram, the adversarial test corpus, gold questions and gold SQL, metric definitions, the error analysis, the README conclusions, and the rebuild of the validator.
+Explanations in `how_it_works.md`, the hand-drawn diagram, answers to the six validator self-test questions in my own words, gold questions and gold SQL, metric definitions, the error analysis, and the README conclusions. (The validator rebuild exercise was replaced by review and implementation help; the README must say AI tools helped with the code.)
