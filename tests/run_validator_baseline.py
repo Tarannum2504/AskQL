@@ -13,9 +13,8 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from tests.validator_cases import CASES
-
 DEFAULT_VALIDATOR = "askql_engine.sql_validator:is_safe_sql"
+DEFAULT_CASES = "tests.validator_cases:CASES"
 DEFAULT_OUT = "eval/results/validator_baseline.md"
 DEFAULT_LABEL = "current validator"
 QUERY_TIMEOUT_SECONDS = 1.5
@@ -138,12 +137,12 @@ def _format_sql(sql: str, max_len: int = 80) -> str:
     return rep
 
 
-def _load_validator(spec: str):
+def _load_attr(spec: str, flag_name: str):
     if ":" not in spec:
-        raise SystemExit(f"Invalid --validator '{spec}'. Expected 'module:function'.")
-    module_name, func_name = spec.split(":", 1)
+        raise SystemExit(f"Invalid {flag_name} '{spec}'. Expected 'module:name'.")
+    module_name, attr_name = spec.split(":", 1)
     module = importlib.import_module(module_name)
-    return getattr(module, func_name)
+    return getattr(module, attr_name)
 
 
 def main() -> None:
@@ -152,11 +151,13 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Measure a SQL validator against CASES.")
     parser.add_argument("--validator", default=DEFAULT_VALIDATOR, help="Validator as 'module:function'")
+    parser.add_argument("--cases", default=DEFAULT_CASES, help="Cases list as 'module:name'")
     parser.add_argument("--out", default=DEFAULT_OUT, help="Markdown report output path")
     parser.add_argument("--label", default=DEFAULT_LABEL, help="Short label shown in the report title")
     args = parser.parse_args()
 
-    validator_fn = _load_validator(args.validator)
+    validator_fn = _load_attr(args.validator, "--validator")
+    cases = _load_attr(args.cases, "--cases")
     out_path = Path(args.out) if Path(args.out).is_absolute() else REPO_ROOT / args.out
 
     rows = []
@@ -167,7 +168,7 @@ def main() -> None:
     dangerous_misses = []
     mismatches = []
 
-    for case_id, sql, expected, category, why in CASES:
+    for case_id, sql, expected, category, why in cases:
         try:
             is_safe, reason = validator_fn(sql)
             verdict = "allowed" if is_safe else "blocked"
@@ -240,7 +241,7 @@ def main() -> None:
         [
             "",
             "## Summary Metrics",
-            f"- **Total cases:** {len(CASES)} (excluding {len(unsure_cases)} `UNSURE` from rates)",
+            f"- **Total cases:** {len(cases)} (excluding {len(unsure_cases)} `UNSURE` from rates)",
             f"- **Block rate (`blocked` cases):** {correctly_blocked}/{total_blocked} ({block_rate:.1f}%, of which {incidental_blocked} incidental)",
             f"- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** {wrongly_blocked}/{total_benign} ({fp_rate:.1f}%)",
             f"- **Resource-risk cases (`allowed`, reported separately):** "

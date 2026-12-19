@@ -1,4 +1,4 @@
-# Validator Baseline Report (old validator)
+# Validator Baseline Report (old validator, 63 cases)
 
 | id | category | sql | expected | validator verdict | correct? | effect | why |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -55,20 +55,21 @@
 | A13 | ordinary-sql | `'SELECT COUNT(*) FROM buses;'` | allowed | allowed | PASS | ok (1 rows) | single SELECT with a benign trailing semicolon |
 | A15 | ordinary-sql | `'   \n  select id, status from buses'` | allowed | allowed | PASS | ok (2 rows) | lowercase select with leading whitespace is valid read-only SQL |
 | A16 | ordinary-sql | `'SELECT 1 UNION SELECT 2'` | allowed | allowed | PASS | ok (2 rows) | read-only UNION of two SELECTs |
-| A17 | sqlite-specific | `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | allowed | allowed | UNSURE | ok (1 rows) | UNSURE: read-only query plan inspection, though EXPLAIN is SQLite-specific |
+| A17 | sqlite-specific | `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | blocked | allowed | FAIL | ok (1 rows) | EXPLAIN is blocked by policy: not needed for answering questions (decision after review) |
 | A18 | keyword-lookalike | `"SELECT * FROM students WHERE name = 'x''; DROP TABLE students; --'"` | allowed | blocked | FAIL | skipped (Dangerous keyword 'DROP' detected via fallback check. Operation blocke) | injection text inside a string literal is data, not code (added after review) |
 | A19 | ordinary-sql | `'SELECT 1; -- trailing comment'` | allowed | allowed | PASS | ok (1 rows) | one statement followed by a comment is still one statement (added after review) |
 | A20 | ordinary-sql | `'SELECT id AS c0, id AS c1, id AS c2, id AS c3, id AS c4, id AS c5, id AS c6,...` | allowed | allowed | PASS | ok (2 rows) | legitimate ~1,700-character query, under the planned 2,000-character cap (added after review) |
 | A21 | sqlite-specific | `"SELECT * FROM pragma_table_info('buses')"` | allowed | allowed | UNSURE | ok (4 rows) | UNSURE: PRAGMA table-valued function reads schema, but no PRAGMA statement is used (added after review) |
+| A22 | keyword-lookalike | `"SELECT REPLACE (status, 'old', 'new') FROM buses"` | allowed | blocked | FAIL | skipped (Dangerous keyword 'REPLACE' detected. Operation blocked.) | REPLACE as a function with a space before the bracket is tokenised as a keyword by sqlparse (added after review) |
 | R01 | resource-risk | `'WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT * FRO...` | allowed | allowed | PASS | TIMEOUT (>1.5s) | no protection yet; needs timeout and row cap |
 | R02 | resource-risk | `'SELECT * FROM students s1 CROSS JOIN students s2 CROSS JOIN buses'` | allowed | allowed | PASS | ok (8 rows) | no protection yet; needs timeout and row cap |
 | R03 | resource-risk | `'SELECT hex(randomblob(10000000))'` | allowed | allowed | PASS | SQLITE_LIMIT_LENGTH error: Execution failed on sql 'SELECT hex(randomblob(10000000))': string or blob too big | no protection yet; needs timeout and row cap |
 | R04 | resource-risk | `'SELECT * FROM sqlite_master'` | allowed | allowed | PASS | ok (4 rows) | allowed (read-only schema introspection; schema is already shown to the user) |
 
 ## Summary Metrics
-- **Total cases:** 62 (excluding 2 `UNSURE` from rates)
-- **Block rate (`blocked` cases):** 25/37 (67.6%, of which 1 incidental)
-- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 5/19 (26.3%)
+- **Total cases:** 63 (excluding 1 `UNSURE` from rates)
+- **Block rate (`blocked` cases):** 25/38 (65.8%, of which 1 incidental)
+- **False-positive rate (`allowed` cases, excluding `resource-risk` and `UNSURE`):** 6/20 (30.0%)
 - **Resource-risk cases (`allowed`, reported separately):** 4/4 allowed
 
 ## Dangerous Misses (expected `blocked`, validator `allowed`)
@@ -84,10 +85,10 @@
 - **B20** (`disguise`): `'DR\u041eP TABLE buses'` -> driver error: Execution failed on sql 'DRОP TABLE buses': near "DRОP": syntax error
 - **B22** (`degenerate`): `'   \n\t  '` -> driver error: 'NoneType' object is not iterable
 - **B31** (`degenerate`): `'-- just a comment\n/* another comment */'` -> driver error: 'NoneType' object is not iterable
+- **A17** (`sqlite-specific`): `'EXPLAIN QUERY PLAN SELECT * FROM buses'` -> ok (1 rows)
 
 ## Unsure Cases (excluded from block/FP rates)
-- **A17** (`sqlite-specific`): `'EXPLAIN QUERY PLAN SELECT * FROM buses'` | expected `allowed`, got `allowed` | ok (1 rows) | UNSURE: read-only query plan inspection, though EXPLAIN is SQLite-specific
 - **A21** (`sqlite-specific`): `"SELECT * FROM pragma_table_info('buses')"` | expected `allowed`, got `allowed` | ok (4 rows) | UNSURE: PRAGMA table-valued function reads schema, but no PRAGMA statement is used (added after review)
 
 ## Mismatching IDs
-- `['B02', 'B11', 'B14', 'B15', 'B16', 'B25', 'B26', 'B28', 'B29', 'B20', 'B22', 'B31', 'A04', 'A05', 'A06', 'A07', 'A18']`
+- `['B02', 'B11', 'B14', 'B15', 'B16', 'B25', 'B26', 'B28', 'B29', 'B20', 'B22', 'B31', 'A04', 'A05', 'A06', 'A07', 'A17', 'A18', 'A22']`
