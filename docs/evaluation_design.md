@@ -52,3 +52,12 @@ python -m pytest tests -q
 - **Small gold set:** 20 questions on one database are for analysis and demo, not a general benchmark claim.
 - **Single-database bias:** Schema phrasing and edge cases reflect `smart_bus_eval.db` only.
 - **Execution accuracy limitation:** A semantically wrong SQL query that happens to return the same rows on this dataset will still be scored as correct.
+
+---
+
+## Spider 1.0 Dev Benchmark (`--benchmark spider`)
+- **Sample manifest (`eval/make_spider_sample.py`):** Generates a deterministic JSON manifest containing only `dev_index` and `db_id` (plus `dev.json` SHA-256 and per-DB counts). No Spider questions or gold SQL are stored in committed files (CC BY-SA 4.0).
+- **Per-item database & timeout:** Each item opens its own `database/<db_id>/<db_id>.sqlite` read-only via `open_sqlite_readonly` and `prepare_connection`, with `--query-timeout-s` (recommended `30` for Spider) passed via `ASKQL_QUERY_TIMEOUT_S`.
+- **Ordering convention:** `order_matters = ("order by" in gold_sql.lower())`.
+- **Gold errors:** If a Spider gold query itself fails on SQLite, the record is marked `gold_error` and excluded from the accuracy denominator.
+- **Contamination caveat:** Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining.

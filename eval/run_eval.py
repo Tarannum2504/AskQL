@@ -17,10 +17,19 @@ from askql_engine.data_loader import open_sqlite_readonly, prepare_connection
 from askql_engine.db_guard import run_read_query
 from askql_engine.llm_client import LLMClient
 from eval.compare import compare_results
+from eval.spider import load_spider_dev
 
 DEFAULT_GOLD = REPO_ROOT / "eval" / "gold" / "smart_bus_eval_gold.json"
 DEFAULT_DB = REPO_ROOT / "data" / "smart_bus_eval.db"
 BACKOFF_SCHEDULE_S = (2.0, 5.0, 15.0)
+SPIDER_CITATION = (
+    'Yu et al., 2018, "Spider: A Large-Scale Human-Labeled Dataset for Complex '
+    'and Cross-Domain Semantic Parsing and Text-to-SQL Task", EMNLP'
+)
+SPIDER_LICENCE = "CC BY-SA 4.0"
+SPIDER_CONTAMINATION_CAVEAT = (
+    "Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining."
+)
 
 
 def _sha256(path: Path) -> str:
@@ -62,13 +71,44 @@ def _load_existing_pairs(jsonl_path: Path) -> set[tuple[int, str]]:
     return done
 
 
+def _load_spider_items(spider_root: Path, sample_path: Path) -> tuple[list[dict], dict]:
+    dev_items = load_spider_dev(spider_root)
+    sample = json.loads(sample_path.read_text(encoding="utf-8"))
+    built = []
+    for entry in sample["items"]:
+        idx = int(entry["dev_index"])
+        src = dev_items[idx]
+        gold_sql = src["query"]
+        built.append(
+            {
+                "id": f"SP{idx:04d}",
+                "db_id": src["db_id"],
+                "db_path": src["db_path"],
+                "question": src["question"],
+                "gold_sql": gold_sql,
+                "category": "spider",
+                "status": "approved",
+                "order_matters": "order by" in gold_sql.lower(),
+            }
+        )
+    meta = {
+        "benchmark": sample.get("benchmark", "spider"),
+        "split": sample.get("split", "dev"),
+        "dev_json_sha256": _sha256(spider_root / "dev.json"),
+        "sample_sha256": _sha256(sample_path),
+        "sample_seed": sample.get("seed"),
+        "sample_n": sample.get("n", len(built)),
+    }
+    return built, meta
+
+
 def run_evaluation(
-    gold_path: Path,
-    db_path: Path,
-    model_name: str,
-    runs: int,
-    max_retries: int,
-    label: str,
+    gold_path: Path = DEFAULT_GOLD,
+    db_path: Path = DEFAULT_DB,
+    model_name: str = "",
+    runs: int = 3,
+    max_retries: int = 2,
+    label: str = "eval",
     seed: int = 42,
     include_drafts: bool = False,
     question_ids: list[str] | None = None,
@@ -82,12 +122,30 @@ def run_evaluation(
     results_root: Path | None = None,
     client_factory=None,
     sleep_fn=time.sleep,
+    benchmark: str = "gold",
+    spider_root: Path | None = None,
+    sample_path: Path | None = None,
+    query_timeout_s: float = 5.0,
 ) -> dict:
-    all_items = json.loads(Path(gold_path).read_text(encoding="utf-8"))
-    approved_count = sum(1 for it in all_items if it.get("status") == "approved")
-    draft_count = sum(1 for it in all_items if it.get("status") == "draft")
+    if benchmark not in ("gold", "spider"):
+        raise ValueError(f"Unsupported benchmark {benchmark!r}; expected 'gold' or 'spider'.")
 
-    selected = [it for it in all_items if include_drafts or it.get("status") == "approved"]
+    os.environ["ASKQL_QUERY_TIMEOUT_S"] = str(query_timeout_s)
+
+    spider_meta = None
+    if benchmark == "spider":
+        if spider_root is None or sample_path is None:
+            raise SystemExit("--spider-root and --sample are required when --benchmark spider.")
+        all_items, spider_meta = _load_spider_items(Path(spider_root), Path(sample_path))
+        approved_count = len(all_items)
+        draft_count = 0
+        selected = list(all_items)
+    else:
+        all_items = json.loads(Path(gold_path).read_text(encoding="utf-8"))
+        approved_count = sum(1 for it in all_items if it.get("status") == "approved")
+        draft_count = sum(1 for it in all_items if it.get("status") == "draft")
+        selected = [it for it in all_items if include_drafts or it.get("status") == "approved"]
+
     if question_ids:
         wanted = set(question_ids)
         selected = [it for it in selected if it["id"] in wanted]
@@ -120,13 +178,14 @@ def run_evaluation(
             if (run_idx, qid) in done_pairs:
                 continue
 
+            item_db_path = Path(item.get("db_path") or db_path)
             infra_attempts = 0
             pred_df = None
             err_msg = None
             stats = {}
 
             while True:
-                conn = open_sqlite_readonly(db_path)
+                conn = open_sqlite_readonly(item_db_path)
                 try:
                     schema_str = prepare_connection(conn)
                     client = (
@@ -149,31 +208,42 @@ def run_evaluation(
                 break
 
             is_infra_failed = stats.get("error_kind") == "api"
-            status_val = "infra_failed" if is_infra_failed else "completed"
 
-            gold_conn = open_sqlite_readonly(db_path)
+            gold_df = None
+            gold_failed = False
+            gold_conn = open_sqlite_readonly(item_db_path)
             try:
                 prepare_connection(gold_conn)
                 gold_df = run_read_query(gold_conn, item["gold_sql"])
+            except Exception:
+                gold_failed = True
             finally:
                 gold_conn.close()
 
-            executed_ok = pred_df is not None and err_msg is None and not is_infra_failed
+            if gold_failed:
+                status_val = "gold_error"
+            elif is_infra_failed:
+                status_val = "infra_failed"
+            else:
+                status_val = "completed"
+
+            executed_ok = pred_df is not None and err_msg is None and status_val == "completed"
             first_attempt_ok = executed_ok and (stats.get("sql_retries") == 0)
             correct_strict = (
                 compare_results(gold_df, pred_df, order_matters=item["order_matters"], mode="strict")
-                if executed_ok
+                if executed_ok and gold_df is not None
                 else False
             )
             correct_lenient = (
                 compare_results(gold_df, pred_df, order_matters=item["order_matters"], mode="lenient")
-                if executed_ok
+                if executed_ok and gold_df is not None
                 else False
             )
 
             record = {
                 "run": run_idx,
                 "question_id": qid,
+                "db_id": item.get("db_id"),
                 "category": item["category"],
                 "order_matters": bool(item["order_matters"]),
                 "status": status_val,
@@ -192,7 +262,7 @@ def run_evaluation(
                 "correct_strict": correct_strict,
                 "correct_lenient": correct_lenient,
                 "pred_rows": len(pred_df) if pred_df is not None else None,
-                "gold_rows": len(gold_df),
+                "gold_rows": len(gold_df) if gold_df is not None else None,
                 "infra_reruns": infra_attempts,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
@@ -209,8 +279,10 @@ def run_evaluation(
     ]
     summary = _build_summary(
         records=records,
-        gold_path=Path(gold_path),
-        db_path=Path(db_path),
+        benchmark=benchmark,
+        gold_path=Path(gold_path) if benchmark == "gold" else None,
+        db_path=Path(db_path) if benchmark == "gold" else None,
+        spider_meta=spider_meta,
         model_name=model_name,
         runs=runs,
         max_retries=max_retries,
@@ -230,8 +302,10 @@ def run_evaluation(
 
 def _build_summary(
     records: list[dict],
-    gold_path: Path,
-    db_path: Path,
+    benchmark: str,
+    gold_path: Path | None,
+    db_path: Path | None,
+    spider_meta: dict | None,
     model_name: str,
     runs: int,
     max_retries: int,
@@ -242,14 +316,15 @@ def _build_summary(
     draft_count: int,
     pricing: dict | None,
 ) -> dict:
-    scored = [r for r in records if r["status"] != "infra_failed"]
+    scored = [r for r in records if r["status"] == "completed"]
     infra_failed = [r for r in records if r["status"] == "infra_failed"]
+    gold_errors = sorted({r["question_id"] for r in records if r["status"] == "gold_error"})
 
     per_run = {}
     unreliable_runs = []
     for r_idx in range(1, runs + 1):
         run_recs = [r for r in records if r["run"] == r_idx]
-        run_scored = [r for r in run_recs if r["status"] != "infra_failed"]
+        run_scored = [r for r in run_recs if r["status"] == "completed"]
         run_infra = [r for r in run_recs if r["status"] == "infra_failed"]
         total_attempts = sum(r.get("attempts", 0) for r in run_recs)
         infra_rate = (len(run_infra) / total_attempts) if total_attempts else 0.0
@@ -267,10 +342,13 @@ def _build_summary(
     q_strict: dict[str, list[float]] = {}
     q_lenient: dict[str, list[float]] = {}
     by_cat: dict[str, list[dict]] = {}
+    by_db: dict[str, list[dict]] = {}
     for r in scored:
         q_strict.setdefault(r["question_id"], []).append(1.0 if r["correct_strict"] else 0.0)
         q_lenient.setdefault(r["question_id"], []).append(1.0 if r["correct_lenient"] else 0.0)
         by_cat.setdefault(r["category"], []).append(r)
+        if r.get("db_id"):
+            by_db.setdefault(r["db_id"], []).append(r)
 
     per_q_strict_means = [float(np.mean(v)) for v in q_strict.values()]
     per_q_lenient_means = [float(np.mean(v)) for v in q_lenient.values()]
@@ -287,6 +365,15 @@ def _build_summary(
             "lenient_acc": sum(1 for r in recs if r["correct_lenient"]) / len(recs),
         }
         for cat, recs in sorted(by_cat.items())
+    }
+
+    per_db = {
+        db: {
+            "n": len(recs),
+            "strict_acc": sum(1 for r in recs if r["correct_strict"]) / len(recs),
+            "lenient_acc": sum(1 for r in recs if r["correct_lenient"]) / len(recs),
+        }
+        for db, recs in sorted(by_db.items())
     }
 
     error_kinds: dict[str, int] = {}
@@ -310,13 +397,14 @@ def _build_summary(
             + (mean_o / 1_000_000.0) * pricing["output_per_1m"]
         )
 
-    return {
+    summary = {
+        "benchmark": benchmark,
         "label": label,
         "model": model_name,
         "date": datetime.now(timezone.utc).isoformat(),
         "git_commit": _git_commit(),
-        "gold_sha256": _sha256(gold_path),
-        "db_sha256": _sha256(db_path),
+        "gold_sha256": _sha256(gold_path) if gold_path else None,
+        "db_sha256": _sha256(db_path) if db_path else None,
         "comparison_settings": {"float_decimals": 4, "modes": ["strict", "lenient"]},
         "questions_total": approved_count + draft_count,
         "questions_approved": approved_count,
@@ -325,14 +413,20 @@ def _build_summary(
         "runs": runs,
         "max_retries": max_retries,
         "seed": seed,
-        "disclaimer": "Results on this database are for analysis and demo, not the headline accuracy claim.",
+        "disclaimer": (
+            SPIDER_CONTAMINATION_CAVEAT
+            if benchmark == "spider"
+            else "Results on this database are for analysis and demo, not the headline accuracy claim."
+        ),
         "scored_records": len(scored),
         "infra_failed_count": len(infra_failed),
+        "gold_error_ids": gold_errors,
         "unreliable_runs": unreliable_runs,
         "per_run": per_run,
         "strict": {"mean_acc": strict_mean, "ci_95": list(strict_ci)},
         "lenient": {"mean_acc": lenient_mean, "ci_95": list(lenient_ci)},
         "per_category": per_category,
+        "per_db": per_db,
         "valid_sql_rate": (sum(1 for r in scored if r["executed_ok"]) / len(scored)) if scored else 0.0,
         "first_attempt_valid_rate": (sum(1 for r in scored if r["first_attempt_ok"]) / len(scored)) if scored else 0.0,
         "mean_sql_retries": float(np.mean([r["sql_retries"] for r in scored])) if scored else 0.0,
@@ -345,6 +439,14 @@ def _build_summary(
         "tokens_mean": {"prompt": mean_p, "output": mean_o, "thought": mean_t},
         "estimated_cost_per_question_usd": est_cost_per_q,
     }
+    if spider_meta:
+        summary["spider"] = {
+            **spider_meta,
+            "order_matters_rule": 'order_matters = ("order by" in gold_sql.lower())',
+            "licence": SPIDER_LICENCE,
+            "citation": SPIDER_CITATION,
+        }
+    return summary
 
 
 def _render_summary_md(s: dict) -> str:
@@ -354,27 +456,51 @@ def _render_summary_md(s: dict) -> str:
         f"> {s['disclaimer']}",
         "",
         "## Configuration",
+        f"- **Benchmark:** `{s['benchmark']}`",
         f"- **Model:** `{s['model']}`",
         f"- **Date (UTC):** {s['date']}",
         f"- **Git commit:** `{s['git_commit']}`",
-        f"- **Gold SHA-256:** `{s['gold_sha256']}`",
-        f"- **DB SHA-256:** `{s['db_sha256']}`",
-        f"- **Comparison settings:** `float_decimals=4`, modes=`strict, lenient`",
-        f"- **Questions:** {s['questions_approved']} approved, {s['questions_draft']} draft (drafts included: `{s['drafts_included']}`)",
-        f"- **Runs / max_retries / seed:** {s['runs']} / {s['max_retries']} / {s['seed']}",
-        "",
-        "## Headline Accuracy (excluding `infra_failed`)",
-        f"- **Strict accuracy (mean over runs):** {s['strict']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['strict']['ci_95'][0] * 100:.1f}%, {s['strict']['ci_95'][1] * 100:.1f}%])",
-        f"- **Lenient accuracy (mean over runs):** {s['lenient']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['lenient']['ci_95'][0] * 100:.1f}%, {s['lenient']['ci_95'][1] * 100:.1f}%])",
-        f"- **Valid-SQL rate:** {s['valid_sql_rate'] * 100:.1f}%",
-        f"- **First-attempt valid rate:** {s['first_attempt_valid_rate'] * 100:.1f}%",
-        f"- **Mean sql_retries:** {s['mean_sql_retries']:.2f}",
-        f"- **Infra-failed records:** {s['infra_failed_count']} (unreliable runs: {s['unreliable_runs'] or 'none'})",
-        "",
-        "## Per-Run Breakdown",
-        "| Run | Scored | Infra Failed | Strict Acc | Lenient Acc | Reliable |",
-        "| --- | --- | --- | --- | --- | --- |",
     ]
+    if s.get("spider"):
+        sp = s["spider"]
+        lines.extend(
+            [
+                f"- **Split:** `{sp['split']}` (seed={sp['sample_seed']}, n={sp['sample_n']})",
+                f"- **dev.json SHA-256:** `{sp['dev_json_sha256']}`",
+                f"- **Sample SHA-256:** `{sp['sample_sha256']}`",
+                f"- **Order rule:** `{sp['order_matters_rule']}`",
+                f"- **Licence:** {sp['licence']}",
+                f"- **Citation:** {sp['citation']}",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                f"- **Gold SHA-256:** `{s['gold_sha256']}`",
+                f"- **DB SHA-256:** `{s['db_sha256']}`",
+                f"- **Questions:** {s['questions_approved']} approved, {s['questions_draft']} draft (drafts included: `{s['drafts_included']}`)",
+            ]
+        )
+
+    lines.extend(
+        [
+            f"- **Comparison settings:** `float_decimals=4`, modes=`strict, lenient`",
+            f"- **Runs / max_retries / seed:** {s['runs']} / {s['max_retries']} / {s['seed']}",
+            "",
+            "## Headline Accuracy (excluding `infra_failed` and `gold_error`)",
+            f"- **Strict accuracy (mean over runs):** {s['strict']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['strict']['ci_95'][0] * 100:.1f}%, {s['strict']['ci_95'][1] * 100:.1f}%])",
+            f"- **Lenient accuracy (mean over runs):** {s['lenient']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['lenient']['ci_95'][0] * 100:.1f}%, {s['lenient']['ci_95'][1] * 100:.1f}%])",
+            f"- **Valid-SQL rate:** {s['valid_sql_rate'] * 100:.1f}%",
+            f"- **First-attempt valid rate:** {s['first_attempt_valid_rate'] * 100:.1f}%",
+            f"- **Mean sql_retries:** {s['mean_sql_retries']:.2f}",
+            f"- **Infra-failed records:** {s['infra_failed_count']} (unreliable runs: {s['unreliable_runs'] or 'none'})",
+            f"- **Gold errors (excluded):** {s['gold_error_ids'] or 'none'}",
+            "",
+            "## Per-Run Breakdown",
+            "| Run | Scored | Infra Failed | Strict Acc | Lenient Acc | Reliable |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+    )
     for r_id, info in s["per_run"].items():
         lines.append(
             f"| {r_id} | {info['scored']} | {info['infra_failed']} | "
@@ -391,6 +517,18 @@ def _render_summary_md(s: dict) -> str:
     for cat, info in s["per_category"].items():
         lines.append(f"| {cat} | {info['n']} | {info['strict_acc'] * 100:.1f}% | {info['lenient_acc'] * 100:.1f}% |")
 
+    if s.get("per_db"):
+        lines.extend(
+            [
+                "",
+                "## Per-Database Accuracy",
+                "| Database | N | Strict Acc | Lenient Acc |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for db, info in s["per_db"].items():
+            lines.append(f"| {db} | {info['n']} | {info['strict_acc'] * 100:.1f}% | {info['lenient_acc'] * 100:.1f}% |")
+
     lines.extend(
         [
             "",
@@ -406,8 +544,12 @@ def _render_summary_md(s: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Text-to-SQL evaluation.")
+    parser.add_argument("--benchmark", choices=["gold", "spider"], default="gold")
     parser.add_argument("--gold", default=str(DEFAULT_GOLD))
     parser.add_argument("--db", default=str(DEFAULT_DB))
+    parser.add_argument("--spider-root", default=None)
+    parser.add_argument("--sample", default=None)
+    parser.add_argument("--query-timeout-s", type=float, default=5.0)
     parser.add_argument("--model", default=os.environ.get("ASKQL_MODEL", ""))
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-retries", type=int, default=2)
@@ -445,6 +587,10 @@ def main() -> None:
         max_calls=args.max_calls,
         infra_reruns=args.infra_reruns,
         pricing_path=Path(args.pricing) if args.pricing else None,
+        benchmark=args.benchmark,
+        spider_root=Path(args.spider_root) if args.spider_root else None,
+        sample_path=Path(args.sample) if args.sample else None,
+        query_timeout_s=args.query_timeout_s,
     )
 
 
