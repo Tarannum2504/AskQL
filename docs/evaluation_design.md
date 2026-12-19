@@ -1,0 +1,54 @@
+# AskQL Text-to-SQL Evaluation Design
+
+This evaluation harness measures how accurately AskQL's `eval` mode converts natural-language questions into read-only SQLite queries and executes them against a deterministic database (`data/smart_bus_eval.db`).
+
+---
+
+## What Is Measured
+- **Strict & Lenient Execution Accuracy:** Whether the DataFrame returned by the predicted SQL matches the DataFrame returned by the hand-written gold SQL.
+- **95% Bootstrap Confidence Interval:** Computed by resampling questions with replacement `10,000` times (using each question's mean score across runs and `np.random.default_rng(seed)`).
+- **Execution & Retry Behaviour:** `valid_sql_rate` (executed without error), `first_attempt_valid_rate` (succeeded with `sql_retries == 0`), mean `sql_retries`, and `error_kind` breakdown (`api`, `json`, `validator`, `sql`, `no_sql`).
+- **Latency & Token Usage:** Mean/median/p95 wall-clock latency and mean `prompt_tokens`, `output_tokens`, and `thought_tokens` (plus estimated cost per question if `--pricing` is provided).
+
+---
+
+## Result Comparison Rules (`eval/compare.py`)
+- **Value normalization:** `int` and `float` compare numerically (`1 == 1.0`), floats are rounded to `float_decimals=4`, `NaN` and `None` are treated as equal, strings compare case-sensitively, and other types compare via `str()`.
+- **Row ordering:** Compared as a multiset (duplicates count) when `order_matters=false`, or as an ordered sequence when `order_matters=true`.
+- **Column matching (column names ignored):**
+  - **`strict`:** Predicted and gold results must have the exact same number of columns, and some permutation of predicted columns must match gold.
+  - **`lenient`:** Predicted results may include extra columns as long as some subset/permutation of predicted columns matches gold.
+
+---
+
+## Infrastructure Failure Handling
+- Failures with `error_kind == "api"` (timeouts, `429`, `5xx`, auth/network errors) are retried with exponential backoff (`2s`, `5s`, `15s`) up to `--infra-reruns` times.
+- If all reruns fail, the record is marked `infra_failed` and **excluded** from the accuracy denominator (reported separately).
+- If more than **5%** of a run's attempts fail due to `infra_failed`, that run is marked `unreliable` in the summary.
+- `json`, `validator`, `sql`, and `no_sql` errors are **never** treated as infra failures; they count as wrong.
+
+---
+
+## How to Run
+
+```powershell
+# Activate virtual environment
+.\.venv\Scripts\Activate.ps1
+
+# 1. Validate gold SQL queries (no API key needed)
+python eval\validate_gold.py
+
+# 2. Run evaluation (example with approved questions; add --include-drafts to include drafts)
+$env:GEMINI_API_KEY = Read-Host "Gemini key"
+python eval\run_eval.py --model gemini-3.8-flash --label demo_run --runs 3 --max-retries 2
+
+# 3. Run unit tests (mocked, no API key needed)
+python -m pytest tests -q
+```
+
+---
+
+## Known Limits
+- **Small gold set:** 20 questions on one database are for analysis and demo, not a general benchmark claim.
+- **Single-database bias:** Schema phrasing and edge cases reflect `smart_bus_eval.db` only.
+- **Execution accuracy limitation:** A semantically wrong SQL query that happens to return the same rows on this dataset will still be scored as correct.

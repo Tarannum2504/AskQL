@@ -1,0 +1,182 @@
+[
+  {
+    "id": "G01",
+    "question": "How many buses are in the fleet?",
+    "gold_sql": "SELECT COUNT(*) AS total_buses FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G02",
+    "question": "How many students are registered?",
+    "gold_sql": "SELECT COUNT(*) AS total_students FROM students;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G03",
+    "question": "What is the total seating capacity across all buses?",
+    "gold_sql": "SELECT SUM(total_seats) AS total_capacity FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G04",
+    "question": "What is the average smoke level across all alerts?",
+    "gold_sql": "SELECT AVG(smoke_level) AS avg_smoke_level FROM alerts;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G05",
+    "question": "List all buses that have more than 40 occupied seats.",
+    "gold_sql": "SELECT bus_id, route, occupied_seats FROM buses WHERE occupied_seats > 40;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G06",
+    "question": "Which bus has the highest occupied seats?",
+    "gold_sql": "SELECT bus_id, route, occupied_seats FROM buses ORDER BY occupied_seats DESC LIMIT 1;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G07",
+    "question": "How many alerts are there for each safety status?",
+    "gold_sql": "SELECT safety_status, COUNT(*) AS alert_count FROM alerts GROUP BY safety_status;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G08",
+    "question": "List all alerts where safety status is not Safe.",
+    "gold_sql": "SELECT alert_id, bus_id, smoke_level, safety_status FROM alerts WHERE safety_status != 'Safe';",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G09",
+    "question": "Which routes have at least 10 available seats?",
+    "gold_sql": "SELECT bus_id, route, (total_seats - occupied_seats) AS available_seats FROM buses WHERE (total_seats - occupied_seats) >= 10;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "thresholds match too many rows; consider raising"
+  },
+  {
+    "id": "G10",
+    "question": "Show the top 3 buses with the highest occupancy percentage.",
+    "gold_sql": "SELECT bus_id, route, ROUND(occupied_seats * 100.0 / total_seats, 2) AS occupancy_pct FROM buses ORDER BY occupancy_pct DESC LIMIT 3;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "gold rounds to 2 decimals; question must say so"
+  },
+  {
+    "id": "G11",
+    "question": "How many students are assigned to each bus route?",
+    "gold_sql": "SELECT b.bus_id, b.route, COUNT(s.student_id) AS student_count FROM buses b LEFT JOIN students s ON b.bus_id = s.bus_id GROUP BY b.bus_id, b.route;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G12",
+    "question": "Which bus routes have more than 2 students assigned?",
+    "gold_sql": "SELECT b.route, COUNT(s.student_id) AS student_count FROM buses b JOIN students s ON b.bus_id = s.bus_id GROUP BY b.bus_id, b.route HAVING COUNT(s.student_id) > 2;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "thresholds match too many rows; consider raising"
+  },
+  {
+    "id": "G13",
+    "question": "List the names of students riding the bus driven by John Doe.",
+    "gold_sql": "SELECT s.name FROM students s JOIN buses b ON s.bus_id = b.bus_id WHERE b.driver_name = 'John Doe';",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G14",
+    "question": "Which drivers have an alert with safety status Warning or Critical?",
+    "gold_sql": "SELECT DISTINCT b.driver_name, b.route, a.safety_status FROM buses b JOIN alerts a ON b.bus_id = a.bus_id WHERE a.safety_status IN ('Warning', 'Critical');",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G15",
+    "question": "What is the route and driver name for the bus with the highest smoke level?",
+    "gold_sql": "SELECT b.route, b.driver_name, a.smoke_level FROM alerts a JOIN buses b ON a.bus_id = b.bus_id ORDER BY a.smoke_level DESC LIMIT 1;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G16",
+    "question": "List all students who are on a bus with a Critical alert.",
+    "gold_sql": "SELECT s.student_id, s.name, s.stop_name FROM students s JOIN alerts a ON s.bus_id = a.bus_id WHERE a.safety_status = 'Critical';",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G17",
+    "question": "How many students wait at each stop, ordered from most to fewest?",
+    "gold_sql": "SELECT stop_name, COUNT(*) AS student_count FROM students GROUP BY stop_name ORDER BY student_count DESC, stop_name ASC;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "many ties; compare unordered"
+  },
+  {
+    "id": "G18",
+    "question": "What is the average smoke level for buses with more than 40 total seats?",
+    "gold_sql": "SELECT AVG(a.smoke_level) AS avg_smoke FROM alerts a JOIN buses b ON a.bus_id = b.bus_id WHERE b.total_seats > 40;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": ""
+  },
+  {
+    "id": "G19",
+    "question": "Which buses have fewer students assigned than their occupied seats count?",
+    "gold_sql": "SELECT b.bus_id, b.route, b.occupied_seats, COUNT(s.student_id) AS assigned_students FROM buses b LEFT JOIN students s ON b.bus_id = s.bus_id GROUP BY b.bus_id, b.route, b.occupied_seats HAVING COUNT(s.student_id) < b.occupied_seats;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "trivial: all buses match; REPLACE before approving"
+  },
+  {
+    "id": "G20",
+    "question": "List each bus route, its driver, its safety status, and its assigned student count.",
+    "gold_sql": "SELECT b.route, b.driver_name, a.safety_status, COUNT(s.student_id) AS student_count FROM buses b LEFT JOIN alerts a ON b.bus_id = a.bus_id LEFT JOIN students s ON b.bus_id = s.bus_id GROUP BY b.bus_id, b.route, b.driver_name, a.safety_status;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "ambiguous for buses with 0 or 2 alerts; REWRITE before approving"
+  }
+]
