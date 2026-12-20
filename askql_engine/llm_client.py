@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import sqlite3
+import threading
 import time
 import httpx
 import pandas as pd
@@ -17,6 +18,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_MAX_ATTEMPTS = 2
+
+_THROTTLE_LOCK = threading.Lock()
+_LAST_CALL_TS: float | None = None
+_throttle_clock = time.monotonic
+_throttle_sleep = time.sleep
 
 _EVAL_RESPONSE_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
@@ -79,6 +85,37 @@ def _parse_max_attempts() -> int:
         return DEFAULT_MAX_ATTEMPTS
 
 
+def _parse_min_call_interval_s() -> float:
+    raw = os.environ.get("ASKQL_MIN_CALL_INTERVAL_S")
+    if raw is None or not raw.strip():
+        return 0.0
+    try:
+        val = float(raw)
+        if not math.isfinite(val) or val < 0:
+            raise ValueError("interval must be >= 0")
+        return val
+    except (ValueError, TypeError, OverflowError):
+        logger.warning("Invalid ASKQL_MIN_CALL_INTERVAL_S value %r; disabling throttle.", raw)
+        return 0.0
+
+
+def _wait_for_throttle() -> float:
+    """Enforces minimum spacing between generate_content calls; returns seconds waited."""
+    global _LAST_CALL_TS
+    interval = _parse_min_call_interval_s()
+    with _THROTTLE_LOCK:
+        now = _throttle_clock()
+        waited = 0.0
+        if interval > 0 and _LAST_CALL_TS is not None:
+            elapsed = now - _LAST_CALL_TS
+            if elapsed < interval:
+                waited = interval - elapsed
+                _throttle_sleep(waited)
+                now = _throttle_clock()
+        _LAST_CALL_TS = now
+        return waited
+
+
 class LLMClient:
     def __init__(self, api_key: str, model_name: str | None = None, mode: str = "app"):
         if mode not in ("app", "eval"):
@@ -138,7 +175,8 @@ class LLMClient:
 
     def _call_model(
         self, prompt: str
-    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None], str | None]:
+    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None], str | None, float, int | None]:
+        waited_s = _wait_for_throttle()
         try:
             response = self.client.models.generate_content(
                 model=self.model_name,
@@ -147,7 +185,9 @@ class LLMClient:
             )
         except Exception as exc:
             logger.exception("Gemini API call failed for model %s", self.model_name)
-            return None, self._format_api_error(exc), "api", (None, None, None), None
+            code = getattr(exc, "code", None) if isinstance(exc, genai_errors.APIError) else None
+            api_status = int(code) if isinstance(code, int) else None
+            return None, self._format_api_error(exc), "api", (None, None, None), None, waited_s, api_status
 
         usage = self._extract_usage(response)
         raw_text = response.text if isinstance(getattr(response, "text", None), str) else str(getattr(response, "text", "") or "")
@@ -156,20 +196,20 @@ class LLMClient:
             parsed = json.loads(response.text)
         except (json.JSONDecodeError, TypeError):
             logger.exception("Failed to parse JSON from Gemini response")
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000]
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None
 
         if not isinstance(parsed, dict):
             logger.warning("Gemini JSON response was %s instead of object", type(parsed).__name__)
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000]
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None
 
-        return parsed, None, None, usage, None
+        return parsed, None, None, usage, None, waited_s, None
 
     def generate_query(self, schema_str: str, chat_history_str: str, user_query: str) -> dict:
         """
         Sends the prompt to Gemini and parses the JSON response.
         """
         prompt = build_prompt(schema_str, chat_history_str, user_query)
-        parsed, err, _, _, _ = self._call_model(prompt)
+        parsed, err, _, _, _, _, _ = self._call_model(prompt)
         if err:
             return {"error": err}
         return parsed
@@ -194,7 +234,9 @@ class LLMClient:
         thought_tokens_total: int | None = None
         final_sql: str | None = None
         error_kind: str | None = None
+        api_status: int | None = None
         raw_reply: str | None = None
+        total_wait_s = 0.0
         llm_response = None
 
         def _record_stats() -> None:
@@ -203,12 +245,13 @@ class LLMClient:
                 "mode": self.mode,
                 "attempts": attempts,
                 "sql_retries": sql_retries,
-                "latency_s": round(time.monotonic() - start_time, 4),
+                "latency_s": round(max(0.0, (time.monotonic() - start_time) - total_wait_s), 4),
                 "prompt_tokens": prompt_tokens_total,
                 "output_tokens": output_tokens_total,
                 "thought_tokens": thought_tokens_total,
                 "final_sql": final_sql,
                 "error_kind": error_kind,
+                "api_status": api_status,
                 "raw_reply": raw_reply,
             }
 
@@ -222,7 +265,8 @@ class LLMClient:
                     error_message=error_message,
                     previous_sql=previous_sql,
                 )
-                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok), call_raw = self._call_model(prompt)
+                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok), call_raw, call_wait_s, call_api_status = self._call_model(prompt)
+                total_wait_s += call_wait_s
                 if p_tok is not None:
                     prompt_tokens_total = (prompt_tokens_total or 0) + p_tok
                 if o_tok is not None:
@@ -232,6 +276,8 @@ class LLMClient:
 
                 if call_err:
                     error_kind = call_err_kind
+                    if call_err_kind == "api":
+                        api_status = call_api_status
                     if call_err_kind == "json":
                         raw_reply = call_raw
                     return None, None, call_err

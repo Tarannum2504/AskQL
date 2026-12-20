@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import os
 import pytest
+from google.genai import errors as genai_errors
 
 from askql_engine.llm_client import LLMClient
 from eval.run_eval import _bootstrap_ci, run_evaluation
@@ -233,6 +235,30 @@ def test_resume_reruns_infra_failed_without_duplicates(tmp_path, monkeypatch):
     lines = (results_dir / "raw" / "resume_infra" / "runs.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["status"] == "completed"
+
+
+def test_rpm_and_429_rate_limit_wait(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "Count buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    err_429 = genai_errors.APIError(429, {"error": {"message": "quota"}}, None)
+    factory = _make_fake_factory(monkeypatch, {"Count buses": [err_429, "SELECT COUNT(*) FROM buses"]})
+    sleeps = []
+    results_dir = tmp_path / "r"
+
+    summary = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="rpm_429", infra_reruns=1, rpm=12.0, rate_limit_wait_s=65.0,
+        results_root=results_dir, client_factory=factory, sleep_fn=sleeps.append,
+    )
+    assert float(os.environ["ASKQL_MIN_CALL_INTERVAL_S"]) == pytest.approx(5.0)
+    assert sleeps == [65.0]
+    assert summary["strict"]["mean_acc"] == pytest.approx(1.0)
+    assert summary["environment"]["rpm"] == 12.0
+    monkeypatch.delenv("ASKQL_MIN_CALL_INTERVAL_S", raising=False)
 
 
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):

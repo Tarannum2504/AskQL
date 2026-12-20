@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import httpx
 import pandas as pd
 import pytest
+from google.genai import errors as genai_errors
 
+import askql_engine.llm_client as llm_mod
 from askql_engine.data_loader import dataframes_to_sqlite, prepare_connection
 from askql_engine.llm_client import LLMClient
 
@@ -233,3 +235,58 @@ def test_invalid_json_truncates_raw_reply_to_2000_chars(monkeypatch):
     assert err is not None
     assert client.last_stats["error_kind"] == "json"
     assert len(client.last_stats["raw_reply"]) == 2000
+
+
+def test_throttle_enforces_spacing_and_excludes_wait_from_latency(monkeypatch):
+    monkeypatch.setenv("ASKQL_MIN_CALL_INTERVAL_S", "2.0")
+    now = [100.0]
+    sleeps = []
+
+    def fake_clock():
+        return now[0]
+
+    def fake_sleep(dt):
+        sleeps.append(dt)
+        now[0] += dt
+
+    monkeypatch.setattr(llm_mod, "_LAST_CALL_TS", None)
+    monkeypatch.setattr(llm_mod, "_throttle_clock", fake_clock)
+    monkeypatch.setattr(llm_mod, "_throttle_sleep", fake_sleep)
+
+    r1 = _make_response({"sql": "SELECT COUNT(*) AS n FROM data_table"})
+    r2 = _make_response({"sql": "SELECT COUNT(*) AS n FROM data_table"})
+    _install_fake_client(monkeypatch, responses=[r1, r2])
+    conn, schema = _make_test_conn()
+    try:
+        client = LLMClient("dummy-key", model_name="gemini-3.8-flash", mode="eval")
+        client.execute_with_retry(conn, schema, "", "q1", max_retries=0)
+        assert sleeps == []
+        client.execute_with_retry(conn, schema, "", "q2", max_retries=0)
+        assert sleeps == [2.0]
+        assert client.last_stats["latency_s"] < 1.0
+    finally:
+        conn.close()
+
+
+def test_throttle_default_off_and_invalid_ignored(monkeypatch):
+    monkeypatch.delenv("ASKQL_MIN_CALL_INTERVAL_S", raising=False)
+    assert llm_mod._parse_min_call_interval_s() == 0.0
+    monkeypatch.setenv("ASKQL_MIN_CALL_INTERVAL_S", "bad-val")
+    assert llm_mod._parse_min_call_interval_s() == 0.0
+
+
+def test_api_status_429_recorded_in_last_stats(monkeypatch):
+    monkeypatch.delenv("ASKQL_MIN_CALL_INTERVAL_S", raising=False)
+    exc = genai_errors.APIError(429, {"error": {"message": "rate limit"}}, None)
+    _install_fake_client(monkeypatch, exc_to_raise=exc)
+    conn = sqlite3.connect(":memory:")
+    try:
+        client = LLMClient("dummy-key", model_name="gemini-3.8-flash", mode="eval")
+        df, _, err = client.execute_with_retry(conn, "Table: t", "", "q", max_retries=0)
+    finally:
+        conn.close()
+
+    assert df is None
+    assert "quota" in err.lower()
+    assert client.last_stats["error_kind"] == "api"
+    assert client.last_stats["api_status"] == 429

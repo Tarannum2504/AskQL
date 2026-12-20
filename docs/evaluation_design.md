@@ -21,10 +21,13 @@ This evaluation harness measures how accurately AskQL's `eval` mode converts nat
 
 ---
 
-## Infrastructure Failure Handling
-- Failures with `error_kind == "api"` (timeouts, `429`, `5xx`, auth/network errors) are retried with exponential backoff (`2s`, `5s`, `15s`) up to `--infra-reruns` times.
+## Infrastructure Failure Handling & Rate Limits
+- Failures with `error_kind == "api"` (timeouts, `429`, `5xx`, auth/network errors) are retried up to `--infra-reruns` times.
+- When `api_status == 429` (rate limit), the runner waits `--rate-limit-wait-s` seconds (default `65s`) before rerunning; other API errors use exponential backoff (`2s`, `5s`, `15s`). Neither wait counts toward `latency_s`.
+- Use `--rpm N` to enforce a minimum spacing of `60 / N` seconds between model calls (`ASKQL_MIN_CALL_INTERVAL_S`) across all attempts.
+- For free-tier / quota-limited runs (where RPM and RPD caps are tight), set `ASKQL_MAX_ATTEMPTS=1` so the SDK does not immediately burn quota retrying a `429`; let the harness wait `--rate-limit-wait-s` and rerun instead.
 - If all reruns fail, the record is marked `infra_failed` and **excluded** from the accuracy denominator (reported separately).
-- If more than **5%** of a run's attempts fail due to `infra_failed`, that run is marked `unreliable` in the summary.
+- If more than **5%** of a run's questions fail due to `infra_failed`, that run is marked `unreliable` in the summary.
 - `json`, `validator`, `sql`, and `no_sql` errors are **never** treated as infra failures; they count as wrong.
 
 ---

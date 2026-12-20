@@ -143,11 +143,15 @@ def run_evaluation(
     spider_root: Path | None = None,
     sample_path: Path | None = None,
     query_timeout_s: float = 5.0,
+    rpm: float = 0.0,
+    rate_limit_wait_s: float = 65.0,
 ) -> dict:
     if benchmark not in ("gold", "spider"):
         raise ValueError(f"Unsupported benchmark {benchmark!r}; expected 'gold' or 'spider'.")
 
     os.environ["ASKQL_QUERY_TIMEOUT_S"] = str(query_timeout_s)
+    if rpm > 0:
+        os.environ["ASKQL_MIN_CALL_INTERVAL_S"] = str(60.0 / rpm)
 
     spider_meta = None
     if benchmark == "spider":
@@ -195,10 +199,16 @@ def run_evaluation(
     if overwrite and not resume and raw_path.exists():
         raw_path.unlink()
 
+    eval_start = time.monotonic()
+    total_pairs = runs * len(selected)
+    done_count = 0
+    infra_so_far = 0
+
     for run_idx in range(1, runs + 1):
         for item in selected:
             qid = item["id"]
             if (run_idx, qid) in done_pairs:
+                done_count += 1
                 continue
 
             item_db_path = Path(item.get("db_path") or db_path)
@@ -224,13 +234,18 @@ def run_evaluation(
                     conn.close()
 
                 if stats.get("error_kind") == "api" and infra_attempts < infra_reruns:
-                    delay = BACKOFF_SCHEDULE_S[min(infra_attempts, len(BACKOFF_SCHEDULE_S) - 1)]
+                    if stats.get("api_status") == 429:
+                        delay = rate_limit_wait_s
+                    else:
+                        delay = BACKOFF_SCHEDULE_S[min(infra_attempts, len(BACKOFF_SCHEDULE_S) - 1)]
                     sleep_fn(delay)
                     infra_attempts += 1
                     continue
                 break
 
             is_infra_failed = stats.get("error_kind") == "api"
+            if is_infra_failed:
+                infra_so_far += 1
 
             gold_df = None
             gold_failed = False
@@ -280,6 +295,7 @@ def run_evaluation(
                 "thought_tokens": stats.get("thought_tokens"),
                 "final_sql": stats.get("final_sql"),
                 "error_kind": stats.get("error_kind"),
+                "api_status": stats.get("api_status"),
                 "executed_ok": executed_ok,
                 "first_attempt_ok": first_attempt_ok,
                 "correct_strict": correct_strict,
@@ -293,6 +309,16 @@ def run_evaluation(
             if stats.get("error_kind") == "json" and stats.get("raw_reply") is not None:
                 record["raw_reply"] = stats["raw_reply"]
             _upsert_jsonl_record(raw_path, record)
+
+            done_count += 1
+            if done_count % 10 == 0 or done_count == total_pairs:
+                elapsed_min = (time.monotonic() - eval_start) / 60.0
+                rate = done_count / elapsed_min if elapsed_min > 0 else 0.0
+                eta_min = ((total_pairs - done_count) / rate) if rate > 0 else 0.0
+                print(
+                    f"Progress: {done_count}/{total_pairs} | infra_failed={infra_so_far} "
+                    f"| elapsed={elapsed_min:.1f}m | eta={eta_min:.1f}m"
+                )
 
             if sleep_s > 0:
                 sleep_fn(sleep_s)
@@ -317,6 +343,7 @@ def run_evaluation(
         approved_count=approved_count,
         draft_count=draft_count,
         pricing=pricing,
+        rpm=rpm,
     )
     summary_dir = out_root / "summary"
     summary_dir.mkdir(parents=True, exist_ok=True)
@@ -340,6 +367,7 @@ def _build_summary(
     approved_count: int,
     draft_count: int,
     pricing: dict | None,
+    rpm: float = 0.0,
 ) -> dict:
     completed = [r for r in records if r["status"] == "completed"]
     empty_gold_ids = sorted({r["question_id"] for r in completed if r.get("gold_empty")})
@@ -404,9 +432,13 @@ def _build_summary(
     }
 
     error_kinds: dict[str, int] = {}
+    error_status_counts: dict[str, int] = {}
     for r in records:
         k = r.get("error_kind") or "none"
         error_kinds[k] = error_kinds.get(k, 0) + 1
+        if r.get("api_status") is not None:
+            st_key = str(r["api_status"])
+            error_status_counts[st_key] = error_status_counts.get(st_key, 0) + 1
 
     latencies = [r["latency_s"] for r in records if r.get("latency_s") is not None]
     p_toks = [r["prompt_tokens"] for r in records if r.get("prompt_tokens") is not None]
@@ -430,6 +462,8 @@ def _build_summary(
         "ASKQL_TIMEOUT_S": os.environ.get("ASKQL_TIMEOUT_S", "30.0 (default)"),
         "ASKQL_MAX_ATTEMPTS": os.environ.get("ASKQL_MAX_ATTEMPTS", "2 (default)"),
         "ASKQL_QUERY_TIMEOUT_S": os.environ.get("ASKQL_QUERY_TIMEOUT_S", "5.0 (default)"),
+        "ASKQL_MIN_CALL_INTERVAL_S": os.environ.get("ASKQL_MIN_CALL_INTERVAL_S", "0.0 (default)"),
+        "rpm": rpm,
         "temperature": 0.2,
         "python_version": platform.python_version(),
         "packages": {
@@ -483,6 +517,7 @@ def _build_summary(
         "first_attempt_valid_rate": (sum(1 for r in scored if r["first_attempt_ok"]) / len(scored)) if scored else 0.0,
         "mean_sql_retries": float(np.mean([r["sql_retries"] for r in scored])) if scored else 0.0,
         "error_kind_counts": error_kinds,
+        "error_status_counts": error_status_counts,
         "latency_s": {
             "mean": float(np.mean(latencies)) if latencies else 0.0,
             "median": float(np.median(latencies)) if latencies else 0.0,
@@ -617,6 +652,8 @@ def main() -> None:
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--max-calls", type=int, default=400)
     parser.add_argument("--infra-reruns", type=int, default=3)
+    parser.add_argument("--rpm", type=float, default=0.0)
+    parser.add_argument("--rate-limit-wait-s", type=float, default=65.0)
     parser.add_argument("--pricing", default=None)
     args = parser.parse_args()
 
@@ -646,6 +683,8 @@ def main() -> None:
         spider_root=Path(args.spider_root) if args.spider_root else None,
         sample_path=Path(args.sample) if args.sample else None,
         query_timeout_s=args.query_timeout_s,
+        rpm=args.rpm,
+        rate_limit_wait_s=args.rate_limit_wait_s,
     )
     summary_md = REPO_ROOT / "eval" / "results" / "summary" / f"{args.label}.md"
     print(
