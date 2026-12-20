@@ -18,6 +18,38 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_MAX_ATTEMPTS = 2
 
+_EVAL_RESPONSE_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={"sql": types.Schema(type=types.Type.STRING)},
+    required=["sql"],
+)
+
+_APP_RESPONSE_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        "confidence": types.Schema(type=types.Type.STRING, enum=["HIGH", "MEDIUM", "LOW"]),
+        "clarification_question": types.Schema(type=types.Type.STRING, nullable=True),
+        "query_type": types.Schema(type=types.Type.STRING),
+        "sql": types.Schema(type=types.Type.STRING, nullable=True),
+        "explanation": types.Schema(type=types.Type.STRING, nullable=True),
+        "suggested_chart": types.Schema(
+            type=types.Type.STRING, enum=["bar", "line", "pie", "scatter", "histogram", "none"]
+        ),
+        "x_axis": types.Schema(type=types.Type.STRING, nullable=True),
+        "y_axis": types.Schema(type=types.Type.STRING, nullable=True),
+    },
+    required=[
+        "confidence",
+        "clarification_question",
+        "query_type",
+        "sql",
+        "explanation",
+        "suggested_chart",
+        "x_axis",
+        "y_axis",
+    ],
+)
+
 
 def _parse_timeout_ms() -> int:
     raw = os.environ.get("ASKQL_TIMEOUT_S")
@@ -70,6 +102,7 @@ class LLMClient:
         self.config = types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT if mode == "app" else EVAL_SYSTEM_PROMPT,
             response_mime_type="application/json",
+            response_schema=_APP_RESPONSE_SCHEMA if mode == "app" else _EVAL_RESPONSE_SCHEMA,
             temperature=0.2,
         )
 
@@ -105,7 +138,7 @@ class LLMClient:
 
     def _call_model(
         self, prompt: str
-    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None]]:
+    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None], str | None]:
         try:
             response = self.client.models.generate_content(
                 model=self.model_name,
@@ -114,28 +147,29 @@ class LLMClient:
             )
         except Exception as exc:
             logger.exception("Gemini API call failed for model %s", self.model_name)
-            return None, self._format_api_error(exc), "api", (None, None, None)
+            return None, self._format_api_error(exc), "api", (None, None, None), None
 
         usage = self._extract_usage(response)
+        raw_text = response.text if isinstance(getattr(response, "text", None), str) else str(getattr(response, "text", "") or "")
 
         try:
             parsed = json.loads(response.text)
         except (json.JSONDecodeError, TypeError):
             logger.exception("Failed to parse JSON from Gemini response")
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000]
 
         if not isinstance(parsed, dict):
             logger.warning("Gemini JSON response was %s instead of object", type(parsed).__name__)
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000]
 
-        return parsed, None, None, usage
+        return parsed, None, None, usage, None
 
     def generate_query(self, schema_str: str, chat_history_str: str, user_query: str) -> dict:
         """
         Sends the prompt to Gemini and parses the JSON response.
         """
         prompt = build_prompt(schema_str, chat_history_str, user_query)
-        parsed, err, _, _ = self._call_model(prompt)
+        parsed, err, _, _, _ = self._call_model(prompt)
         if err:
             return {"error": err}
         return parsed
@@ -160,6 +194,7 @@ class LLMClient:
         thought_tokens_total: int | None = None
         final_sql: str | None = None
         error_kind: str | None = None
+        raw_reply: str | None = None
         llm_response = None
 
         def _record_stats() -> None:
@@ -174,6 +209,7 @@ class LLMClient:
                 "thought_tokens": thought_tokens_total,
                 "final_sql": final_sql,
                 "error_kind": error_kind,
+                "raw_reply": raw_reply,
             }
 
         try:
@@ -186,7 +222,7 @@ class LLMClient:
                     error_message=error_message,
                     previous_sql=previous_sql,
                 )
-                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok) = self._call_model(prompt)
+                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok), call_raw = self._call_model(prompt)
                 if p_tok is not None:
                     prompt_tokens_total = (prompt_tokens_total or 0) + p_tok
                 if o_tok is not None:
@@ -196,6 +232,8 @@ class LLMClient:
 
                 if call_err:
                     error_kind = call_err_kind
+                    if call_err_kind == "json":
+                        raw_reply = call_raw
                     return None, None, call_err
 
                 if self.mode == "app":

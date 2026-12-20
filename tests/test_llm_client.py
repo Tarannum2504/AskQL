@@ -206,3 +206,30 @@ def test_non_dict_json_reply_sets_error_kind_json(monkeypatch):
     assert llm_resp is None
     assert err == "Received an invalid JSON response from the AI model. Please try again."
     assert client.last_stats["error_kind"] == "json"
+    assert client.last_stats["raw_reply"] == '["SELECT 1"]'
+
+
+def test_response_schema_configured_for_eval_and_app(monkeypatch):
+    _install_fake_client(monkeypatch)
+    eval_client = LLMClient("dummy-key", model_name="gemini-3.8-flash", mode="eval")
+    app_client = LLMClient("dummy-key", model_name="gemini-3.8-flash", mode="app")
+
+    assert eval_client.config.response_schema.required == ["sql"]
+    assert len(app_client.config.response_schema.properties) == 8
+
+
+def test_invalid_json_truncates_raw_reply_to_2000_chars(monkeypatch):
+    bad_text = "{" + ("x" * 2500)
+    resp = _make_response(bad_text)
+    _install_fake_client(monkeypatch, responses=[resp])
+    conn, schema = _make_test_conn()
+    try:
+        client = LLMClient("dummy-key", model_name="gemini-3.8-flash", mode="eval")
+        df, _, err = client.execute_with_retry(conn, schema, "", "Bad json")
+    finally:
+        conn.close()
+
+    assert df is None
+    assert err is not None
+    assert client.last_stats["error_kind"] == "json"
+    assert len(client.last_stats["raw_reply"]) == 2000
