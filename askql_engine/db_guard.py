@@ -4,6 +4,8 @@ import time
 import pandas as pd
 
 DEFAULT_QUERY_TIMEOUT_S = 5.0
+DEFAULT_MAX_ROWS = 20_000
+_FETCH_CHUNK_SIZE = 1000
 SQLITE_MAX_LENGTH = 1_000_000
 
 _ALLOWED_ACTIONS = {
@@ -37,12 +39,16 @@ def run_read_query(
     conn: sqlite3.Connection,
     sql: str,
     timeout_seconds: float | None = None,
+    max_rows: int | None = None,
 ) -> pd.DataFrame:
     """
-    Executes a read query on a SQLite connection with a per-call progress-handler timeout.
+    Executes a read query on a SQLite connection with a per-call progress-handler timeout
+    and a result-row cap (default from ASKQL_MAX_ROWS, else 20,000).
     """
     if timeout_seconds is None:
         timeout_seconds = float(os.environ.get("ASKQL_QUERY_TIMEOUT_S", str(DEFAULT_QUERY_TIMEOUT_S)))
+    if max_rows is None:
+        max_rows = int(os.environ.get("ASKQL_MAX_ROWS", str(DEFAULT_MAX_ROWS)))
 
     start = time.monotonic()
     timed_out = False
@@ -56,7 +62,25 @@ def run_read_query(
 
     conn.set_progress_handler(_progress_handler, 10000)
     try:
-        return pd.read_sql(sql, conn)
+        cursor = conn.execute(sql)
+        try:
+            if cursor.description is None:
+                raise sqlite3.OperationalError("Query did not return any result rows.")
+            columns = [desc[0] for desc in cursor.description]
+            rows: list[tuple] = []
+            while True:
+                remaining = (max_rows + 1) - len(rows)
+                chunk = cursor.fetchmany(min(_FETCH_CHUNK_SIZE, remaining))
+                if not chunk:
+                    break
+                rows.extend(chunk)
+                if len(rows) > max_rows:
+                    raise sqlite3.OperationalError(
+                        f"Result exceeded the limit of {max_rows} rows. Add a LIMIT, a filter, or an aggregate."
+                    )
+            return pd.DataFrame.from_records(rows, columns=columns, coerce_float=True)
+        finally:
+            cursor.close()
     except Exception as exc:
         if timed_out:
             raise sqlite3.OperationalError(

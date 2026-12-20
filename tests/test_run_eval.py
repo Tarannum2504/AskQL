@@ -163,6 +163,46 @@ def test_json_error_writes_raw_reply_to_jsonl_only_for_json_errors(tmp_path, mon
     assert lines[1]["raw_reply"] == '{"sql": "SELECT "route" FROM buses"}'
 
 
+def test_empty_gold_excluded_from_primary_accuracy(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "Count buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+        {"id": "Q2", "question": "Empty gold", "gold_sql": "SELECT bus_id FROM buses WHERE bus_id = -1;", "category": "single_table", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            prompt = kwargs["contents"]
+            if "Count buses" in prompt:
+                return SimpleNamespace(text=json.dumps({"sql": "SELECT 999"}), usage_metadata=None)
+            return SimpleNamespace(text=json.dumps({"sql": "SELECT bus_id FROM buses WHERE bus_id = -1"}), usage_metadata=None)
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            self.models = _FakeModels()
+
+    monkeypatch.setattr("askql_engine.llm_client.genai.Client", _FakeClient)
+    factory = lambda model_name: LLMClient("fake-key", model_name=model_name, mode="eval")
+    results_dir = tmp_path / "r"
+    summary = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="empty_gold", results_root=results_dir, client_factory=factory, sleep_fn=lambda _: None,
+    )
+
+    # Primary excludes Q2 (empty gold): Q1 is wrong -> 0.0; including empty gold -> 0.5 (1/2)
+    assert summary["empty_gold_ids"] == ["Q2"]
+    assert summary["empty_gold_excluded_count"] == 1
+    assert summary["scored_records"] == 1
+    assert summary["strict"]["mean_acc"] == pytest.approx(0.0)
+    assert summary["including_empty_gold"]["scored_records"] == 2
+    assert summary["including_empty_gold"]["strict_acc"] == pytest.approx(0.5)
+
+    lines = [json.loads(l) for l in (results_dir / "raw" / "empty_gold" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["gold_empty"] is False
+    assert lines[1]["gold_empty"] is True
+
+
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):
     gold_path = _write_gold(tmp_path)
     factory = _make_fake_factory(monkeypatch, {q: ["SELECT 1"] for q in ("Count buses", "Wrong SQL", "Retry then fix", "Blocked SQL", "API flaky then ok", "API always fails", "Draft question")})

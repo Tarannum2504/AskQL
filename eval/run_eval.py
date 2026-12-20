@@ -269,6 +269,7 @@ def run_evaluation(
                 "correct_lenient": correct_lenient,
                 "pred_rows": len(pred_df) if pred_df is not None else None,
                 "gold_rows": len(gold_df) if gold_df is not None else None,
+                "gold_empty": (len(gold_df) == 0) if gold_df is not None else False,
                 "infra_reruns": infra_attempts,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
@@ -324,7 +325,9 @@ def _build_summary(
     draft_count: int,
     pricing: dict | None,
 ) -> dict:
-    scored = [r for r in records if r["status"] == "completed"]
+    completed = [r for r in records if r["status"] == "completed"]
+    empty_gold_ids = sorted({r["question_id"] for r in completed if r.get("gold_empty")})
+    scored = [r for r in completed if not r.get("gold_empty")]
     infra_failed = [r for r in records if r["status"] == "infra_failed"]
     gold_errors = sorted({r["question_id"] for r in records if r["status"] == "gold_error"})
 
@@ -332,7 +335,7 @@ def _build_summary(
     unreliable_runs = []
     for r_idx in range(1, runs + 1):
         run_recs = [r for r in records if r["run"] == r_idx]
-        run_scored = [r for r in run_recs if r["status"] == "completed"]
+        run_scored = [r for r in run_recs if r["status"] == "completed" and not r.get("gold_empty")]
         run_infra = [r for r in run_recs if r["status"] == "infra_failed"]
         infra_rate = (len(run_infra) / len(run_recs)) if run_recs else 0.0
         reliable = infra_rate <= 0.05
@@ -445,6 +448,13 @@ def _build_summary(
             else "Results on this database are for analysis and demo, not the headline accuracy claim."
         ),
         "scored_records": len(scored),
+        "empty_gold_excluded_count": len(empty_gold_ids),
+        "empty_gold_ids": empty_gold_ids,
+        "including_empty_gold": {
+            "scored_records": len(completed),
+            "strict_acc": (sum(1 for r in completed if r["correct_strict"]) / len(completed)) if completed else 0.0,
+            "lenient_acc": (sum(1 for r in completed if r["correct_lenient"]) / len(completed)) if completed else 0.0,
+        },
         "infra_failed_count": len(infra_failed),
         "gold_error_ids": gold_errors,
         "unreliable_runs": unreliable_runs,
@@ -513,9 +523,10 @@ def _render_summary_md(s: dict) -> str:
             f"- **Comparison settings:** `float_decimals=4`, modes=`strict, lenient`",
             f"- **Runs / max_retries / seed:** {s['runs']} / {s['max_retries']} / {s['seed']}",
             "",
-            "## Headline Accuracy (excluding `infra_failed` and `gold_error`)",
+            "## Headline Accuracy (PRIMARY: excluding `infra_failed`, `gold_error`, and `gold_empty`)",
             f"- **Strict accuracy (mean over runs):** {s['strict']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['strict']['ci_95'][0] * 100:.1f}%, {s['strict']['ci_95'][1] * 100:.1f}%])",
             f"- **Lenient accuracy (mean over runs):** {s['lenient']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['lenient']['ci_95'][0] * 100:.1f}%, {s['lenient']['ci_95'][1] * 100:.1f}%])",
+            f"- **Including empty-gold ({s['empty_gold_excluded_count']} excluded: {s['empty_gold_ids'] or 'none'}):** strict={s['including_empty_gold']['strict_acc'] * 100:.1f}%, lenient={s['including_empty_gold']['lenient_acc'] * 100:.1f}% (n={s['including_empty_gold']['scored_records']})",
             f"- **Valid-SQL rate:** {s['valid_sql_rate'] * 100:.1f}%",
             f"- **First-attempt valid rate:** {s['first_attempt_valid_rate'] * 100:.1f}%",
             f"- **Mean sql_retries:** {s['mean_sql_retries']:.2f}",

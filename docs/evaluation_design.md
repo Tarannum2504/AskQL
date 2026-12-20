@@ -60,4 +60,7 @@ python -m pytest tests -q
 - **Per-item database & timeout:** Each item opens its own `database/<db_id>/<db_id>.sqlite` read-only via `open_sqlite_readonly` and `prepare_connection`, with `--query-timeout-s` (recommended `30` for Spider) passed via `ASKQL_QUERY_TIMEOUT_S`.
 - **Ordering convention:** `order_matters = ("order by" in gold_sql.lower())`.
 - **Gold errors:** If a Spider gold query itself fails on SQLite, the record is marked `gold_error` and excluded from the accuracy denominator.
+- **Empty gold results:** When a gold query returns 0 rows (`gold_empty: true`), it is excluded from the primary accuracy denominator (and bootstrap CI) because any empty prediction trivially matches; an `including_empty_gold` figure and `empty_gold_ids` list are also reported.
+- **JSON response schema:** `LLMClient` enforces `response_schema` in `GenerateContentConfig` (`{"sql": string}` in `eval` mode, full 8-field schema in `app` mode) so the Gemini API escapes quotes cleanly.
+- **Result-row cap (`run_read_query`):** Fetches in chunks up to `ASKQL_MAX_ROWS` (default `20,000`) to bound memory; exceeding the cap raises `sqlite3.OperationalError` so the retry loop can ask the model to add a `LIMIT`, filter, or aggregate.
 - **Contamination caveat:** Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining.
