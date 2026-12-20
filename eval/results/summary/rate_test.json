@@ -1,0 +1,124 @@
+{
+  "benchmark": "gold",
+  "label": "rate_test",
+  "model": "gemini-3.5-flash-lite",
+  "date": "2026-12-20T11:05:44.564521+00:00",
+  "git_commit": "85e556a",
+  "environment": {
+    "ASKQL_TIMEOUT_S": "30.0 (default)",
+    "ASKQL_MAX_ATTEMPTS": "1",
+    "ASKQL_QUERY_TIMEOUT_S": "5.0",
+    "ASKQL_MIN_CALL_INTERVAL_S": "5.0",
+    "rpm": 12.0,
+    "temperature": 0.2,
+    "python_version": "3.14.5",
+    "packages": {
+      "google-genai": "2.4.0",
+      "pandas": "3.0.3",
+      "numpy": "2.5.5",
+      "sqlparse": "0.6.1"
+    }
+  },
+  "questions_evaluated": [
+    "Q01",
+    "Q02",
+    "Q03",
+    "Q04",
+    "Q05",
+    "Q06",
+    "Q07",
+    "Q08",
+    "Q09",
+    "Q10",
+    "Q11",
+    "Q12",
+    "Q13",
+    "Q14",
+    "Q15"
+  ],
+  "gold_sha256": "a94554849dcf7d28f90769cef2120902cf8ae23f0697f2521d9cf455986bb896",
+  "db_sha256": "7ad803093907d825fce612187745f4457a6bc94e2b2fb3f1076ad64989421d3c",
+  "comparison_settings": {
+    "float_decimals": 4,
+    "modes": [
+      "strict",
+      "lenient"
+    ]
+  },
+  "questions_total": 62,
+  "questions_approved": 54,
+  "questions_draft": 8,
+  "drafts_included": false,
+  "runs": 1,
+  "max_retries": 0,
+  "seed": 42,
+  "disclaimer": "Results on this database are for analysis and demo, not the headline accuracy claim.",
+  "scored_records": 15,
+  "empty_gold_excluded_count": 0,
+  "empty_gold_ids": [],
+  "including_empty_gold": {
+    "scored_records": 15,
+    "strict_acc": 0.9333333333333333,
+    "lenient_acc": 0.9333333333333333
+  },
+  "infra_failed_count": 0,
+  "gold_error_ids": [],
+  "unreliable_runs": [],
+  "per_run": {
+    "1": {
+      "scored": 15,
+      "infra_failed": 0,
+      "strict_acc": 0.9333333333333333,
+      "lenient_acc": 0.9333333333333333,
+      "reliable": true,
+      "failed_question_ids": [
+        "Q08"
+      ]
+    }
+  },
+  "strict": {
+    "mean_acc": 0.9333333333333333,
+    "ci_95": [
+      0.8,
+      1.0
+    ]
+  },
+  "lenient": {
+    "mean_acc": 0.9333333333333333,
+    "ci_95": [
+      0.8,
+      1.0
+    ]
+  },
+  "per_category": {
+    "aggregation": {
+      "n": 1,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "single_table": {
+      "n": 14,
+      "strict_acc": 0.9285714285714286,
+      "lenient_acc": 0.9285714285714286
+    }
+  },
+  "per_db": {},
+  "valid_sql_rate": 1.0,
+  "first_attempt_valid_rate": 1.0,
+  "mean_sql_retries": 0.0,
+  "error_kind_counts": {
+    "none": 15
+  },
+  "error_status_counts": {},
+  "latency_s": {
+    "mean": 2.4973600000000005,
+    "median": 2.3287,
+    "p95": 4.484639999999999
+  },
+  "tokens_mean": {
+    "prompt": 951.6,
+    "output": 30.933333333333334,
+    "thought": null
+  },
+  "estimated_cost_per_question_usd": null
+}
