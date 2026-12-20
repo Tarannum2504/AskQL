@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from askql_engine.data_loader import open_sqlite_readonly, prepare_connection
 from askql_engine.db_guard import run_read_query
 from askql_engine.llm_client import LLMClient
+from askql_engine import prompt_engine
 from eval.compare import compare_results
 from eval.spider import load_spider_dev
 
@@ -534,6 +535,7 @@ def _build_summary(
         "model": model_name,
         "date": datetime.now(timezone.utc).isoformat(),
         "git_commit": _git_commit(),
+        "prompt_sha256": hashlib.sha256(prompt_engine.EVAL_SYSTEM_PROMPT.encode("utf-8")).hexdigest(),
         "environment": environment,
         "questions_evaluated": questions_evaluated,
         "gold_sha256": _sha256(gold_path) if gold_path else None,
@@ -605,6 +607,7 @@ def _render_summary_md(s: dict) -> str:
         f"- **Model:** `{s['model']}`",
         f"- **Date (UTC):** {s['date']}",
         f"- **Git commit:** `{s['git_commit']}`",
+        f"- **Prompt SHA-256:** `{s['prompt_sha256']}`",
         f"- **Incomplete:** `{s.get('incomplete', False)}` (pending question-runs: {s.get('pending_question_runs', 0)})",
     ]
     if s.get("spider"):

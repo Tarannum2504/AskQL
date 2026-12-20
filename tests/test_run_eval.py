@@ -7,6 +7,7 @@ import pytest
 from google.genai import errors as genai_errors
 
 import askql_engine.llm_client as llm_mod
+import askql_engine.prompt_engine as prompt_mod
 from askql_engine.llm_client import LLMClient
 from eval.run_eval import _bootstrap_ci, run_evaluation
 
@@ -393,6 +394,30 @@ def test_consecutive_infra_failures_stops_and_records_truncated_api_message(tmp_
     lines = [json.loads(l) for l in (results_dir / "raw" / "consec_stop" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(lines) == 3
     assert len(lines[0]["api_message"]) == 500
+
+
+def test_summary_includes_prompt_sha256_and_changes_on_prompt_edit(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "q1_buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    factory = _make_fake_factory(monkeypatch, {"q1_buses": ["SELECT COUNT(*) FROM buses"]})
+    r1 = tmp_path / "r1"
+    s1 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="p1", results_root=r1, client_factory=factory, sleep_fn=lambda _: None,
+    )
+    assert len(s1["prompt_sha256"]) == 64
+    assert s1["prompt_sha256"] in (r1 / "summary" / "p1.md").read_text(encoding="utf-8")
+
+    monkeypatch.setattr(prompt_mod, "EVAL_SYSTEM_PROMPT", prompt_mod.EVAL_SYSTEM_PROMPT + "\n# modified")
+    r2 = tmp_path / "r2"
+    s2 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="p2", results_root=r2, client_factory=factory, sleep_fn=lambda _: None,
+    )
+    assert s2["prompt_sha256"] != s1["prompt_sha256"]
 
 
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):
