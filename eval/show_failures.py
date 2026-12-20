@@ -12,6 +12,7 @@ from eval.spider import load_spider_dev
 
 DEFAULT_GOLD = REPO_ROOT / "eval" / "gold" / "smart_bus_eval_gold.json"
 DEFAULT_DB = REPO_ROOT / "data" / "smart_bus_eval.db"
+DEFAULT_SPIDER_ROOT = REPO_ROOT / "eval" / "data" / "spider"
 
 
 def _load_item_lookup(
@@ -22,8 +23,14 @@ def _load_item_lookup(
     sample_path: Path | None,
 ) -> dict[str, dict]:
     if benchmark == "spider":
-        if spider_root is None or sample_path is None:
-            raise SystemExit("--spider-root and --sample are required when --benchmark spider.")
+        if spider_root is None or not Path(spider_root).exists():
+            raise SystemExit(
+                f"Spider root not found ({spider_root}). Pass --spider-root PATH."
+            )
+        if sample_path is None or not Path(sample_path).exists():
+            raise SystemExit(
+                f"Spider sample file not found ({sample_path}). Pass --sample PATH."
+            )
         dev_items = load_spider_dev(spider_root)
         sample = json.loads(sample_path.read_text(encoding="utf-8"))
         lookup: dict[str, dict] = {}
@@ -69,7 +76,7 @@ def _auto_hint(gold_df, pred_df, pred_err: str | None) -> str:
 
 def show_failures(
     label: str,
-    benchmark: str = "gold",
+    benchmark: str | None = None,
     gold_path: Path = DEFAULT_GOLD,
     db_path: Path = DEFAULT_DB,
     spider_root: Path | None = None,
@@ -84,12 +91,40 @@ def show_failures(
     if not raw_path.exists():
         raise FileNotFoundError(f"Runs file not found: {raw_path}")
 
+    summary_path = out_root / "summary" / f"{label}.json"
+    summary_data = (
+        json.loads(summary_path.read_text(encoding="utf-8"))
+        if summary_path.exists()
+        else {}
+    )
+    resolved_benchmark = benchmark or summary_data.get("benchmark") or "gold"
+
+    if resolved_benchmark == "spider":
+        sp_meta = summary_data.get("spider") or {}
+        if spider_root is None:
+            if sp_meta.get("spider_root"):
+                spider_root = Path(sp_meta["spider_root"])
+            elif DEFAULT_SPIDER_ROOT.exists():
+                spider_root = DEFAULT_SPIDER_ROOT
+        if sample_path is None:
+            if sp_meta.get("sample_path"):
+                sample_path = Path(sp_meta["sample_path"])
+            elif sp_meta.get("sample_seed") is not None and sp_meta.get("sample_n") is not None:
+                candidate = (
+                    REPO_ROOT
+                    / "eval"
+                    / "gold"
+                    / f"spider_dev_sample_seed{sp_meta['sample_seed']}_n{sp_meta['sample_n']}.json"
+                )
+                if candidate.exists():
+                    sample_path = candidate
+
     records = [
         json.loads(line)
         for line in raw_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    lookup = _load_item_lookup(benchmark, gold_path, db_path, spider_root, sample_path)
+    lookup = _load_item_lookup(resolved_benchmark, gold_path, db_path, spider_root, sample_path)
 
     by_q: dict[str, list[dict]] = {}
     for rec in records:
@@ -115,7 +150,9 @@ def show_failures(
         err_kinds = sorted({r.get("error_kind") or "none" for r in failed_recs})
         distinct_sqls = list(dict.fromkeys(r.get("final_sql") for r in failed_recs if r.get("final_sql")))
 
-        item = lookup.get(qid, {"question": "<unknown>", "gold_sql": "", "db_path": db_path})
+        if qid not in lookup:
+            raise SystemExit(f"Question ID {qid!r} not found in source data.")
+        item = lookup[qid]
         conn = open_sqlite_readonly(item["db_path"])
         gold_df = None
         pred_df = None
@@ -172,7 +209,7 @@ def show_failures(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Show failing questions from an eval run.")
     parser.add_argument("--label", required=True)
-    parser.add_argument("--benchmark", choices=["gold", "spider"], default="gold")
+    parser.add_argument("--benchmark", choices=["gold", "spider"], default=None)
     parser.add_argument("--gold", default=str(DEFAULT_GOLD))
     parser.add_argument("--db", default=str(DEFAULT_DB))
     parser.add_argument("--spider-root", default=None)

@@ -84,3 +84,66 @@ def test_compare_runs_identical_and_perfect_diff(tmp_path):
 
     md = (results_root / "summary" / "compare_run_a_vs_run_b.md").read_text(encoding="utf-8")
     assert "SELECT" not in md
+
+
+def test_show_failures_infers_spider_from_summary_and_errors_on_missing(tmp_path):
+    root, sample_path, results_root = _make_fake_spider_and_runs(tmp_path)
+    summary_dir = results_root / "summary"
+    summary_dir.mkdir(parents=True)
+    (summary_dir / "sp_run.json").write_text(
+        json.dumps(
+            {
+                "benchmark": "spider",
+                "spider": {
+                    "spider_root": str(root),
+                    "sample_path": str(sample_path),
+                    "sample_seed": 42,
+                    "sample_n": 1,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Infers benchmark, spider_root, and sample_path from summary JSON
+    out_path = show_failures(label="sp_run", results_root=results_root)
+    assert out_path.exists()
+    assert "SECRET_SPIDER_QUESTION" in out_path.read_text(encoding="utf-8")
+
+    # Explicit arguments override summary JSON
+    with pytest.raises(SystemExit, match="Spider root not found"):
+        show_failures(
+            label="sp_run",
+            spider_root=tmp_path / "missing_spider_dir",
+            sample_path=sample_path,
+            results_root=results_root,
+        )
+
+    with pytest.raises(SystemExit, match="Spider sample file not found"):
+        show_failures(
+            label="sp_run",
+            spider_root=root,
+            sample_path=tmp_path / "missing_sample.json",
+            results_root=results_root,
+        )
+
+    # Unknown question_id raises SystemExit instead of printing "<unknown>"
+    raw_path = results_root / "raw" / "sp_run" / "runs.jsonl"
+    raw_path.write_text(
+        json.dumps(
+            {
+                "run": 1,
+                "question_id": "SP9999",
+                "status": "completed",
+                "error_kind": None,
+                "final_sql": "SELECT 1",
+                "correct_strict": False,
+                "correct_lenient": False,
+                "gold_empty": False,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="not found in source data"):
+        show_failures(label="sp_run", results_root=results_root)
