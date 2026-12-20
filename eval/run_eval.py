@@ -145,6 +145,8 @@ def run_evaluation(
     query_timeout_s: float = 5.0,
     rpm: float = 0.0,
     rate_limit_wait_s: float = 65.0,
+    stop_after_calls: int = 0,
+    max_consecutive_infra_failures: int = 3,
 ) -> dict:
     if benchmark not in ("gold", "spider"):
         raise ValueError(f"Unsupported benchmark {benchmark!r}; expected 'gold' or 'spider'.")
@@ -152,6 +154,10 @@ def run_evaluation(
     os.environ["ASKQL_QUERY_TIMEOUT_S"] = str(query_timeout_s)
     if rpm > 0:
         os.environ["ASKQL_MIN_CALL_INTERVAL_S"] = str(60.0 / rpm)
+    if (rpm > 0 or stop_after_calls > 0) and os.environ.get("ASKQL_MAX_ATTEMPTS", "2") != "1":
+        print(
+            "WARNING: ASKQL_MAX_ATTEMPTS is not '1'; hidden SDK retries also consume quota."
+        )
 
     spider_meta = None
     if benchmark == "spider":
@@ -203,6 +209,9 @@ def run_evaluation(
     total_pairs = runs * len(selected)
     done_count = 0
     infra_so_far = 0
+    calls_made = 0
+    consecutive_infra = 0
+    stop_reason: str | None = None
 
     for run_idx in range(1, runs + 1):
         for item in selected:
@@ -233,19 +242,28 @@ def run_evaluation(
                 finally:
                     conn.close()
 
-                if stats.get("error_kind") == "api" and infra_attempts < infra_reruns:
-                    if stats.get("api_status") == 429:
-                        delay = rate_limit_wait_s
-                    else:
-                        delay = BACKOFF_SCHEDULE_S[min(infra_attempts, len(BACKOFF_SCHEDULE_S) - 1)]
-                    sleep_fn(delay)
-                    infra_attempts += 1
-                    continue
+                calls_made += stats.get("attempts", 0)
+
+                if stats.get("error_kind") == "api":
+                    if stats.get("quota_scope") == "per_day":
+                        stop_reason = "daily_quota"
+                        break
+                    if infra_attempts < infra_reruns:
+                        if stats.get("api_status") == 429:
+                            delay = rate_limit_wait_s
+                        else:
+                            delay = BACKOFF_SCHEDULE_S[min(infra_attempts, len(BACKOFF_SCHEDULE_S) - 1)]
+                        sleep_fn(delay)
+                        infra_attempts += 1
+                        continue
                 break
 
             is_infra_failed = stats.get("error_kind") == "api"
             if is_infra_failed:
                 infra_so_far += 1
+                consecutive_infra += 1
+            else:
+                consecutive_infra = 0
 
             gold_df = None
             gold_failed = False
@@ -296,6 +314,7 @@ def run_evaluation(
                 "final_sql": stats.get("final_sql"),
                 "error_kind": stats.get("error_kind"),
                 "api_status": stats.get("api_status"),
+                "quota_scope": stats.get("quota_scope"),
                 "executed_ok": executed_ok,
                 "first_attempt_ok": first_attempt_ok,
                 "correct_strict": correct_strict,
@@ -308,6 +327,8 @@ def run_evaluation(
             }
             if stats.get("error_kind") == "json" and stats.get("raw_reply") is not None:
                 record["raw_reply"] = stats["raw_reply"]
+            if stats.get("error_kind") == "api" and stats.get("api_message") is not None:
+                record["api_message"] = stats["api_message"]
             _upsert_jsonl_record(raw_path, record)
 
             done_count += 1
@@ -320,14 +341,34 @@ def run_evaluation(
                     f"| elapsed={elapsed_min:.1f}m | eta={eta_min:.1f}m"
                 )
 
+            if stop_reason == "daily_quota":
+                break
+            if max_consecutive_infra_failures > 0 and consecutive_infra >= max_consecutive_infra_failures:
+                stop_reason = "consecutive_infra"
+                break
+            if stop_after_calls > 0 and calls_made >= stop_after_calls:
+                stop_reason = "stop_after_calls"
+                break
+
             if sleep_s > 0:
                 sleep_fn(sleep_s)
+        if stop_reason is not None:
+            break
 
     records = [
         json.loads(line)
         for line in (raw_path.read_text(encoding="utf-8").splitlines() if raw_path.exists() else [])
         if line.strip()
     ]
+    latest_by_pair = {
+        (int(r["run"]), str(r["question_id"])): r for r in records
+    }
+    pending_question_runs = sum(
+        1
+        for r_idx in range(1, runs + 1)
+        for item in selected
+        if latest_by_pair.get((r_idx, item["id"]), {}).get("status") not in ("completed", "gold_error")
+    )
     summary = _build_summary(
         records=records,
         benchmark=benchmark,
@@ -344,11 +385,23 @@ def run_evaluation(
         draft_count=draft_count,
         pricing=pricing,
         rpm=rpm,
+        pending_question_runs=pending_question_runs,
     )
     summary_dir = out_root / "summary"
     summary_dir.mkdir(parents=True, exist_ok=True)
     (summary_dir / f"{label}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (summary_dir / f"{label}.md").write_text(_render_summary_md(summary), encoding="utf-8")
+
+    if stop_reason == "daily_quota":
+        print("Daily quota exhausted. Continue after the quota resets with the same command plus --resume.")
+    elif stop_reason == "consecutive_infra":
+        print(
+            f"Stopped: {max_consecutive_infra_failures} consecutive infrastructure failures. "
+            "Check the quota page or service status, then continue with the same command plus --resume."
+        )
+    elif stop_reason == "stop_after_calls":
+        print(f"Stopped after {calls_made} calls. Continue with the same command plus --resume.")
+
     return summary
 
 
@@ -368,6 +421,7 @@ def _build_summary(
     draft_count: int,
     pricing: dict | None,
     rpm: float = 0.0,
+    pending_question_runs: int = 0,
 ) -> dict:
     completed = [r for r in records if r["status"] == "completed"]
     empty_gold_ids = sorted({r["question_id"] for r in completed if r.get("gold_empty")})
@@ -498,6 +552,8 @@ def _build_summary(
             else "Results on this database are for analysis and demo, not the headline accuracy claim."
         ),
         "scored_records": len(scored),
+        "incomplete": pending_question_runs > 0,
+        "pending_question_runs": pending_question_runs,
         "empty_gold_excluded_count": len(empty_gold_ids),
         "empty_gold_ids": empty_gold_ids,
         "including_empty_gold": {
@@ -537,8 +593,10 @@ def _build_summary(
 
 
 def _render_summary_md(s: dict) -> str:
+    title_suffix = " (INCOMPLETE - PARTIAL)" if s.get("incomplete") else ""
+    partial_tag = " (partial)" if s.get("incomplete") else ""
     lines = [
-        f"# Evaluation Summary: {s['label']}",
+        f"# Evaluation Summary: {s['label']}{title_suffix}",
         "",
         f"> {s['disclaimer']}",
         "",
@@ -547,6 +605,7 @@ def _render_summary_md(s: dict) -> str:
         f"- **Model:** `{s['model']}`",
         f"- **Date (UTC):** {s['date']}",
         f"- **Git commit:** `{s['git_commit']}`",
+        f"- **Incomplete:** `{s.get('incomplete', False)}` (pending question-runs: {s.get('pending_question_runs', 0)})",
     ]
     if s.get("spider"):
         sp = s["spider"]
@@ -574,9 +633,9 @@ def _render_summary_md(s: dict) -> str:
             f"- **Comparison settings:** `float_decimals=4`, modes=`strict, lenient`",
             f"- **Runs / max_retries / seed:** {s['runs']} / {s['max_retries']} / {s['seed']}",
             "",
-            "## Headline Accuracy (PRIMARY: excluding `infra_failed`, `gold_error`, and `gold_empty`)",
-            f"- **Strict accuracy (mean over runs):** {s['strict']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['strict']['ci_95'][0] * 100:.1f}%, {s['strict']['ci_95'][1] * 100:.1f}%])",
-            f"- **Lenient accuracy (mean over runs):** {s['lenient']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['lenient']['ci_95'][0] * 100:.1f}%, {s['lenient']['ci_95'][1] * 100:.1f}%])",
+            f"## Headline Accuracy{partial_tag} (PRIMARY: excluding `infra_failed`, `gold_error`, and `gold_empty`)",
+            f"- **Strict accuracy{partial_tag} (mean over runs):** {s['strict']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['strict']['ci_95'][0] * 100:.1f}%, {s['strict']['ci_95'][1] * 100:.1f}%])",
+            f"- **Lenient accuracy{partial_tag} (mean over runs):** {s['lenient']['mean_acc'] * 100:.1f}% (95% bootstrap CI: [{s['lenient']['ci_95'][0] * 100:.1f}%, {s['lenient']['ci_95'][1] * 100:.1f}%])",
             f"- **Including empty-gold ({s['empty_gold_excluded_count']} excluded: {s['empty_gold_ids'] or 'none'}):** strict={s['including_empty_gold']['strict_acc'] * 100:.1f}%, lenient={s['including_empty_gold']['lenient_acc'] * 100:.1f}% (n={s['including_empty_gold']['scored_records']})",
             f"- **Valid-SQL rate:** {s['valid_sql_rate'] * 100:.1f}%",
             f"- **First-attempt valid rate:** {s['first_attempt_valid_rate'] * 100:.1f}%",
@@ -654,6 +713,8 @@ def main() -> None:
     parser.add_argument("--infra-reruns", type=int, default=3)
     parser.add_argument("--rpm", type=float, default=0.0)
     parser.add_argument("--rate-limit-wait-s", type=float, default=65.0)
+    parser.add_argument("--stop-after-calls", type=int, default=0)
+    parser.add_argument("--max-consecutive-infra-failures", type=int, default=3)
     parser.add_argument("--pricing", default=None)
     args = parser.parse_args()
 
@@ -685,6 +746,8 @@ def main() -> None:
         query_timeout_s=args.query_timeout_s,
         rpm=args.rpm,
         rate_limit_wait_s=args.rate_limit_wait_s,
+        stop_after_calls=args.stop_after_calls,
+        max_consecutive_infra_failures=args.max_consecutive_infra_failures,
     )
     summary_md = REPO_ROOT / "eval" / "results" / "summary" / f"{args.label}.md"
     print(

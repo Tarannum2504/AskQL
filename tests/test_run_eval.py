@@ -271,6 +271,130 @@ def test_rpm_and_429_rate_limit_wait(tmp_path, monkeypatch):
     assert summary["environment"]["rpm"] == 12.0
 
 
+def test_stop_after_calls_and_resume_completes(tmp_path, monkeypatch, capsys):
+    gold = [
+        {"id": "Q1", "question": "q1_buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+        {"id": "Q2", "question": "q2_students", "gold_sql": "SELECT COUNT(*) FROM students;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+        {"id": "Q3", "question": "q3_alerts", "gold_sql": "SELECT COUNT(*) FROM alerts;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    factory = _make_fake_factory(
+        monkeypatch,
+        {
+            "q1_buses": ["SELECT COUNT(*) FROM buses"],
+            "q2_students": ["SELECT COUNT(*) FROM students"],
+            "q3_alerts": ["SELECT COUNT(*) FROM alerts"],
+        },
+    )
+    results_dir = tmp_path / "r"
+    monkeypatch.setenv("ASKQL_MAX_ATTEMPTS", "2")
+    s1 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="split_run", stop_after_calls=2, results_root=results_dir,
+        client_factory=factory, sleep_fn=lambda _: None,
+    )
+    out = capsys.readouterr().out
+    assert "ASKQL_MAX_ATTEMPTS is not '1'" in out
+    assert "Stopped after 2 calls" in out
+    assert s1["incomplete"] is True
+    assert s1["pending_question_runs"] == 1
+    assert "partial" in (results_dir / "summary" / "split_run.md").read_text(encoding="utf-8").lower()
+
+    s2 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="split_run", resume=True, results_root=results_dir,
+        client_factory=factory, sleep_fn=lambda _: None,
+    )
+    assert s2["incomplete"] is False
+    assert s2["pending_question_runs"] == 0
+    assert s2["scored_records"] == 3
+    assert len((results_dir / "raw" / "split_run" / "runs.jsonl").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_per_day_429_stops_without_sleep_and_resume_completes(tmp_path, monkeypatch, capsys):
+    gold = [
+        {"id": "Q1", "question": "q1_buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+        {"id": "Q2", "question": "q2_students", "gold_sql": "SELECT COUNT(*) FROM students;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    err_day = genai_errors.APIError(
+        429,
+        {"error": {"message": "Daily limit reached", "details": [{"quotaId": "GenerateRequestsPerDay"}]}},
+        None,
+    )
+    factory_fail = _make_fake_factory(monkeypatch, {"q1_buses": [err_day], "q2_students": ["SELECT 1"]})
+    sleeps = []
+    results_dir = tmp_path / "r"
+    s1 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="day_stop", infra_reruns=2, results_root=results_dir,
+        client_factory=factory_fail, sleep_fn=sleeps.append,
+    )
+    assert sleeps == []
+    assert "Daily quota exhausted" in capsys.readouterr().out
+    assert s1["incomplete"] is True
+    assert s1["pending_question_runs"] == 2
+    rec1 = json.loads((results_dir / "raw" / "day_stop" / "runs.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert rec1["quota_scope"] == "per_day"
+
+    factory_ok = _make_fake_factory(
+        monkeypatch, {"q1_buses": ["SELECT COUNT(*) FROM buses"], "q2_students": ["SELECT COUNT(*) FROM students"]}
+    )
+    s2 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="day_stop", resume=True, results_root=results_dir,
+        client_factory=factory_ok, sleep_fn=sleeps.append,
+    )
+    assert s2["incomplete"] is False
+    assert s2["scored_records"] == 2
+
+
+def test_per_minute_429_still_waits_and_reruns(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "q1_buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    err_min = genai_errors.APIError(429, {"error": {"message": "PerMinute quota exceeded"}}, None)
+    factory = _make_fake_factory(monkeypatch, {"q1_buses": [err_min, "SELECT COUNT(*) FROM buses"]})
+    sleeps = []
+    s = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="min_wait", infra_reruns=1, rate_limit_wait_s=65.0,
+        results_root=tmp_path / "r", client_factory=factory, sleep_fn=sleeps.append,
+    )
+    assert sleeps == [65.0]
+    assert s["strict"]["mean_acc"] == pytest.approx(1.0)
+
+
+def test_consecutive_infra_failures_stops_and_records_truncated_api_message(tmp_path, monkeypatch, capsys):
+    gold = [
+        {"id": f"Q{i}", "question": f"q{i}_buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""}
+        for i in range(1, 5)
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    long_msg = "Quota mystery " + ("X" * 600)
+    err_unknown = genai_errors.APIError(429, {"error": {"message": long_msg}}, None)
+    factory_fail = _make_fake_factory(monkeypatch, {f"q{i}_buses": [err_unknown] for i in range(1, 5)})
+    sleeps = []
+    results_dir = tmp_path / "r"
+    s = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="consec_stop", infra_reruns=0, max_consecutive_infra_failures=3,
+        results_root=results_dir, client_factory=factory_fail, sleep_fn=sleeps.append,
+    )
+    assert sleeps == []
+    assert "Stopped: 3 consecutive infrastructure failures" in capsys.readouterr().out
+    assert s["incomplete"] is True
+    assert s["pending_question_runs"] == 4
+    lines = [json.loads(l) for l in (results_dir / "raw" / "consec_stop" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 3
+    assert len(lines[0]["api_message"]) == 500
+
+
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):
     gold_path = _write_gold(tmp_path)
     factory = _make_fake_factory(monkeypatch, {q: ["SELECT 1"] for q in ("Count buses", "Wrong SQL", "Retry then fix", "Blocked SQL", "API flaky then ok", "API always fails", "Draft question")})

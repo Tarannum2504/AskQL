@@ -67,3 +67,21 @@ python -m pytest tests -q
 - **JSON response schema:** `LLMClient` enforces `response_schema` in `GenerateContentConfig` (`{"sql": string}` in `eval` mode, full 8-field schema in `app` mode) so the Gemini API escapes quotes cleanly.
 - **Result-row cap (`run_read_query`):** Fetches in chunks up to `ASKQL_MAX_ROWS` (default `20,000`) to bound memory; exceeding the cap raises `sqlite3.OperationalError` so the retry loop can ask the model to add a `LIMIT`, filter, or aggregate.
 - **Contamination caveat:** Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining.
+
+---
+
+## Splitting Runs Across Days
+When running under daily free-tier RPD limits, use `--stop-after-calls` and `--resume` to split a run across days:
+
+```powershell
+# Day 1: stop cleanly after N model calls (e.g. 18)
+$env:ASKQL_MAX_ATTEMPTS = "1"
+$env:GEMINI_API_KEY = Read-Host "Gemini key"
+python eval\run_eval.py --benchmark spider --spider-root eval\data\spider --sample eval\gold\spider_dev_sample_seed42_n150.json --model gemini-3.8-flash --label spider_dev --rpm 10 --stop-after-calls 18 --query-timeout-s 30 --yes
+
+# Day 2+: resume from where it stopped (skips completed, re-runs infra_failed)
+python eval\run_eval.py --benchmark spider --spider-root eval\data\spider --sample eval\gold\spider_dev_sample_seed42_n150.json --model gemini-3.8-flash --label spider_dev --rpm 10 --stop-after-calls 18 --query-timeout-s 30 --resume --yes
+```
+
+- A `429` with `PerDay` / `per day` quota scope stops immediately without waiting or rerunning, saving the partial summary and leaving the failed pair as `infra_failed` so `--resume` picks it up after quota reset.
+- `--max-consecutive-infra-failures` (default `3`) also stops cleanly if 3 questions in a row fail due to infrastructure errors.

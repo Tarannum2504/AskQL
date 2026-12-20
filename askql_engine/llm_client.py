@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -173,9 +174,30 @@ class LLMClient:
             getattr(usage, "thoughts_token_count", None),
         )
 
+    @staticmethod
+    def _detect_quota_scope(exc: Exception, api_status: int | None) -> str | None:
+        if api_status != 429:
+            return None
+        haystack = " ".join(
+            str(part) for part in (getattr(exc, "message", ""), getattr(exc, "details", ""), exc) if part
+        ).lower()
+        if "perday" in haystack or "per day" in haystack:
+            return "per_day"
+        if "perminute" in haystack or "per minute" in haystack:
+            return "per_minute"
+        return None
+
+    @staticmethod
+    def _sanitize_api_message(exc: Exception) -> str:
+        msg = str(exc)
+        msg = re.sub(r"AIza[0-9A-Za-z_\-]{10,}", "[REDACTED_KEY]", msg)
+        msg = re.sub(r"AQ\.[0-9A-Za-z_\-]{10,}", "[REDACTED_KEY]", msg)
+        msg = re.sub(r"(key=)[^&\s\"']+", r"\1[REDACTED_KEY]", msg, flags=re.IGNORECASE)
+        return msg[:500]
+
     def _call_model(
         self, prompt: str
-    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None], str | None, float, int | None]:
+    ) -> tuple[dict | None, str | None, str | None, tuple[int | None, int | None, int | None], str | None, float, int | None, str | None, str | None]:
         waited_s = _wait_for_throttle()
         try:
             response = self.client.models.generate_content(
@@ -187,7 +209,9 @@ class LLMClient:
             logger.exception("Gemini API call failed for model %s", self.model_name)
             code = getattr(exc, "code", None) if isinstance(exc, genai_errors.APIError) else None
             api_status = int(code) if isinstance(code, int) else None
-            return None, self._format_api_error(exc), "api", (None, None, None), None, waited_s, api_status
+            quota_scope = self._detect_quota_scope(exc, api_status)
+            api_message = self._sanitize_api_message(exc)
+            return None, self._format_api_error(exc), "api", (None, None, None), None, waited_s, api_status, quota_scope, api_message
 
         usage = self._extract_usage(response)
         raw_text = response.text if isinstance(getattr(response, "text", None), str) else str(getattr(response, "text", "") or "")
@@ -196,20 +220,20 @@ class LLMClient:
             parsed = json.loads(response.text)
         except (json.JSONDecodeError, TypeError):
             logger.exception("Failed to parse JSON from Gemini response")
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None, None, None
 
         if not isinstance(parsed, dict):
             logger.warning("Gemini JSON response was %s instead of object", type(parsed).__name__)
-            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None
+            return None, "Received an invalid JSON response from the AI model. Please try again.", "json", usage, raw_text[:2000], waited_s, None, None, None
 
-        return parsed, None, None, usage, None, waited_s, None
+        return parsed, None, None, usage, None, waited_s, None, None, None
 
     def generate_query(self, schema_str: str, chat_history_str: str, user_query: str) -> dict:
         """
         Sends the prompt to Gemini and parses the JSON response.
         """
         prompt = build_prompt(schema_str, chat_history_str, user_query)
-        parsed, err, _, _, _, _, _ = self._call_model(prompt)
+        parsed, err, _, _, _, _, _, _, _ = self._call_model(prompt)
         if err:
             return {"error": err}
         return parsed
@@ -235,6 +259,8 @@ class LLMClient:
         final_sql: str | None = None
         error_kind: str | None = None
         api_status: int | None = None
+        quota_scope: str | None = None
+        api_message: str | None = None
         raw_reply: str | None = None
         total_wait_s = 0.0
         llm_response = None
@@ -252,6 +278,8 @@ class LLMClient:
                 "final_sql": final_sql,
                 "error_kind": error_kind,
                 "api_status": api_status,
+                "quota_scope": quota_scope,
+                "api_message": api_message,
                 "raw_reply": raw_reply,
             }
 
@@ -265,7 +293,7 @@ class LLMClient:
                     error_message=error_message,
                     previous_sql=previous_sql,
                 )
-                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok), call_raw, call_wait_s, call_api_status = self._call_model(prompt)
+                llm_response, call_err, call_err_kind, (p_tok, o_tok, t_tok), call_raw, call_wait_s, call_api_status, call_quota_scope, call_api_msg = self._call_model(prompt)
                 total_wait_s += call_wait_s
                 if p_tok is not None:
                     prompt_tokens_total = (prompt_tokens_total or 0) + p_tok
@@ -278,6 +306,8 @@ class LLMClient:
                     error_kind = call_err_kind
                     if call_err_kind == "api":
                         api_status = call_api_status
+                        quota_scope = call_quota_scope
+                        api_message = call_api_msg
                     if call_err_kind == "json":
                         raw_reply = call_raw
                     return None, None, call_err
