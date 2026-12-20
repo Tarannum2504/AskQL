@@ -1,4 +1,5 @@
 import math
+import time
 import pandas as pd
 
 from eval.compare import compare_results
@@ -47,3 +48,17 @@ def test_empty_results_and_case_sensitive_strings():
     g_str = pd.DataFrame({"s": ["Safe"]})
     p_str = pd.DataFrame({"s": ["safe"]})
     assert compare_results(g_str, p_str) is False
+
+
+def test_wide_result_performance():
+    n_rows = 2000
+    g = pd.DataFrame({f"c{i}": list(range(i * n_rows, (i + 1) * n_rows)) for i in range(9)})
+    p_strict = g[[f"c{i}" for i in reversed(range(9))]].copy()
+    p_lenient = p_strict.copy()
+    p_lenient["extra"] = list(range(n_rows))
+
+    t0 = time.monotonic()
+    assert compare_results(g, p_strict, mode="strict") is True
+    assert compare_results(g, p_lenient, mode="lenient") is True
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.0

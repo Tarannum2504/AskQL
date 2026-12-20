@@ -1,5 +1,4 @@
 from collections import Counter
-import itertools
 import math
 import numbers
 import pandas as pd
@@ -44,6 +43,32 @@ def _rows_equal(gold_rows: list[tuple], pred_rows: list[tuple], order_matters: b
     return Counter(gold_rows) == Counter(pred_rows)
 
 
+def _col_signature(df: pd.DataFrame, col_idx: int, float_decimals: int) -> tuple:
+    vals = [_normalize_value(v, float_decimals) for v in df.iloc[:, col_idx]]
+    return tuple(sorted(vals, key=lambda x: (x[0], 0 if x[1] is None else x[1])))
+
+
+def _candidate_mappings(candidates: list[list[int]]) -> list[tuple[int, ...]]:
+    results: list[tuple[int, ...]] = []
+    used: set[int] = set()
+    chosen: list[int] = []
+
+    def _backtrack(pos: int) -> None:
+        if pos == len(candidates):
+            results.append(tuple(chosen))
+            return
+        for col_idx in candidates[pos]:
+            if col_idx not in used:
+                used.add(col_idx)
+                chosen.append(col_idx)
+                _backtrack(pos + 1)
+                chosen.pop()
+                used.remove(col_idx)
+
+    _backtrack(0)
+    return results
+
+
 def compare_results(
     gold_df: pd.DataFrame,
     pred_df: pd.DataFrame,
@@ -75,20 +100,17 @@ def compare_results(
     if mode == "lenient" and p_cols < g_cols:
         return False
 
+    gold_sigs = [_col_signature(gold_df, i, float_decimals) for i in range(g_cols)]
+    pred_sigs = [_col_signature(pred_df, j, float_decimals) for j in range(p_cols)]
+    candidates = [
+        [j for j in range(p_cols) if pred_sigs[j] == gold_sigs[i]]
+        for i in range(g_cols)
+    ]
+    if any(not c for c in candidates):
+        return False
+
     gold_norm = _normalize_rows(gold_df, tuple(range(g_cols)), float_decimals)
-
-    if mode == "strict":
-        if g_cols <= 7:
-            mappings = itertools.permutations(range(p_cols))
-        else:
-            mappings = [tuple(range(g_cols))]
-    else:
-        if p_cols <= 7:
-            mappings = itertools.permutations(range(p_cols), g_cols)
-        else:
-            mappings = [tuple(range(g_cols))]
-
-    for col_map in mappings:
+    for col_map in _candidate_mappings(candidates):
         pred_norm = _normalize_rows(pred_df, col_map, float_decimals)
         if _rows_equal(gold_norm, pred_norm, order_matters):
             return True

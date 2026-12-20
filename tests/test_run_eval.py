@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from askql_engine.llm_client import LLMClient
-from eval.run_eval import run_evaluation
+from eval.run_eval import _bootstrap_ci, run_evaluation
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "smart_bus_eval.db"
 
@@ -86,10 +86,23 @@ def test_run_eval_end_to_end_and_resume(tmp_path, monkeypatch):
     assert summary["scored_records"] == 5
     assert summary["strict"]["mean_acc"] == pytest.approx(0.6)
     assert summary["per_run"]["1"]["reliable"] is False
+    assert summary["per_run"]["1"]["failed_question_ids"] == ["Q2", "Q4"]
+    assert summary["questions_evaluated"] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]
+    assert "environment" in summary
+    assert summary["environment"]["temperature"] == 0.2
+    assert "google-genai" in summary["environment"]["packages"]
 
     md_text = (results_dir / "summary" / "test_run.md").read_text(encoding="utf-8")
     for required in ("fake-model", summary["git_commit"], summary["gold_sha256"], summary["db_sha256"], "drafts included: `False`", "analysis and demo"):
         assert required in md_text
+
+    # Overwrite guard: refuses without --resume or --overwrite, succeeds with --overwrite
+    with pytest.raises(SystemExit, match="overwrite"):
+        run_evaluation(
+            gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=1,
+            label="test_run", seed=42, include_drafts=False,
+            results_root=results_dir, client_factory=factory, sleep_fn=lambda _: None,
+        )
 
     summary2 = run_evaluation(
         gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=1,
@@ -98,6 +111,56 @@ def test_run_eval_end_to_end_and_resume(tmp_path, monkeypatch):
     )
     assert summary2["strict"]["ci_95"] == summary["strict"]["ci_95"]
     assert len((results_dir / "raw" / "test_run" / "runs.jsonl").read_text(encoding="utf-8").splitlines()) == 6
+
+
+def test_include_drafts_scores_draft_item(tmp_path, monkeypatch):
+    gold_path = _write_gold(tmp_path)
+    scripts = {q: ["SELECT COUNT(*) FROM buses"] for q in ("Count buses", "Wrong SQL", "Retry then fix", "Blocked SQL", "API flaky then ok", "API always fails", "Draft question")}
+    factory = _make_fake_factory(monkeypatch, scripts)
+    summary = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="drafts_on", include_drafts=True, results_root=tmp_path / "r",
+        client_factory=factory, sleep_fn=lambda _: None,
+    )
+    assert "D1" in summary["questions_evaluated"]
+    assert summary["scored_records"] == 7
+
+
+def test_bootstrap_ci_known_values():
+    assert _bootstrap_ci([1.0, 1.0, 1.0, 1.0], seed=42) == (1.0, 1.0)
+    assert _bootstrap_ci([0.0, 0.0, 0.0, 0.0], seed=42) == (0.0, 0.0)
+
+
+def test_json_error_writes_raw_reply_to_jsonl_only_for_json_errors(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "Good query", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+        {"id": "Q2", "question": "Broken json", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            prompt = kwargs["contents"]
+            if "Good query" in prompt:
+                return SimpleNamespace(text=json.dumps({"sql": "SELECT COUNT(*) FROM buses"}), usage_metadata=None)
+            return SimpleNamespace(text='{"sql": "SELECT "route" FROM buses"}', usage_metadata=None)
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            self.models = _FakeModels()
+
+    monkeypatch.setattr("askql_engine.llm_client.genai.Client", _FakeClient)
+    factory = lambda model_name: LLMClient("fake-key", model_name=model_name, mode="eval")
+    results_dir = tmp_path / "r"
+    summary = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="json_raw", results_root=results_dir, client_factory=factory, sleep_fn=lambda _: None,
+    )
+    assert summary["error_kind_counts"].get("json") == 1
+    lines = [json.loads(l) for l in (results_dir / "raw" / "json_raw" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "raw_reply" not in lines[0]
+    assert lines[1]["raw_reply"] == '{"sql": "SELECT "route" FROM buses"}'
 
 
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):

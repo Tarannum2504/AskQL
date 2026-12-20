@@ -1,7 +1,9 @@
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -115,6 +117,7 @@ def run_evaluation(
     limit: int | None = None,
     sleep_s: float = 0.0,
     resume: bool = False,
+    overwrite: bool = False,
     yes: bool = False,
     max_calls: int = 400,
     infra_reruns: int = 3,
@@ -168,8 +171,11 @@ def run_evaluation(
     raw_path = out_root / "raw" / label / "runs.jsonl"
     raw_path.parent.mkdir(parents=True, exist_ok=True)
 
+    if raw_path.exists() and not resume and not overwrite:
+        raise SystemExit(f"Refusing to overwrite existing {raw_path}. Pass --resume or --overwrite.")
+
     done_pairs = _load_existing_pairs(raw_path) if resume else set()
-    if not resume and raw_path.exists():
+    if overwrite and not resume and raw_path.exists():
         raw_path.unlink()
 
     for run_idx in range(1, runs + 1):
@@ -266,6 +272,8 @@ def run_evaluation(
                 "infra_reruns": infra_attempts,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
+            if stats.get("error_kind") == "json" and stats.get("raw_reply") is not None:
+                record["raw_reply"] = stats["raw_reply"]
             with raw_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record) + "\n")
 
@@ -326,8 +334,7 @@ def _build_summary(
         run_recs = [r for r in records if r["run"] == r_idx]
         run_scored = [r for r in run_recs if r["status"] == "completed"]
         run_infra = [r for r in run_recs if r["status"] == "infra_failed"]
-        total_attempts = sum(r.get("attempts", 0) for r in run_recs)
-        infra_rate = (len(run_infra) / total_attempts) if total_attempts else 0.0
+        infra_rate = (len(run_infra) / len(run_recs)) if run_recs else 0.0
         reliable = infra_rate <= 0.05
         if not reliable:
             unreliable_runs.append(r_idx)
@@ -337,6 +344,7 @@ def _build_summary(
             "strict_acc": (sum(1 for r in run_scored if r["correct_strict"]) / len(run_scored)) if run_scored else 0.0,
             "lenient_acc": (sum(1 for r in run_scored if r["correct_lenient"]) / len(run_scored)) if run_scored else 0.0,
             "reliable": reliable,
+            "failed_question_ids": [r["question_id"] for r in run_scored if not r["correct_strict"]],
         }
 
     q_strict: dict[str, list[float]] = {}
@@ -391,11 +399,27 @@ def _build_summary(
     mean_t = float(np.mean(t_toks)) if t_toks else None
 
     est_cost_per_q = None
-    if pricing and mean_p is not None and mean_o is not None:
+    if pricing and mean_p is not None and (mean_o is not None or mean_t is not None):
+        total_out = (mean_o or 0.0) + (mean_t or 0.0)
         est_cost_per_q = (
             (mean_p / 1_000_000.0) * pricing["input_per_1m"]
-            + (mean_o / 1_000_000.0) * pricing["output_per_1m"]
+            + (total_out / 1_000_000.0) * pricing["output_per_1m"]
         )
+
+    questions_evaluated = list(dict.fromkeys(r["question_id"] for r in records))
+    environment = {
+        "ASKQL_TIMEOUT_S": os.environ.get("ASKQL_TIMEOUT_S", "30.0 (default)"),
+        "ASKQL_MAX_ATTEMPTS": os.environ.get("ASKQL_MAX_ATTEMPTS", "2 (default)"),
+        "ASKQL_QUERY_TIMEOUT_S": os.environ.get("ASKQL_QUERY_TIMEOUT_S", "5.0 (default)"),
+        "temperature": 0.2,
+        "python_version": platform.python_version(),
+        "packages": {
+            "google-genai": importlib.metadata.version("google-genai"),
+            "pandas": importlib.metadata.version("pandas"),
+            "numpy": importlib.metadata.version("numpy"),
+            "sqlparse": importlib.metadata.version("sqlparse"),
+        },
+    }
 
     summary = {
         "benchmark": benchmark,
@@ -403,6 +427,8 @@ def _build_summary(
         "model": model_name,
         "date": datetime.now(timezone.utc).isoformat(),
         "git_commit": _git_commit(),
+        "environment": environment,
+        "questions_evaluated": questions_evaluated,
         "gold_sha256": _sha256(gold_path) if gold_path else None,
         "db_sha256": _sha256(db_path) if db_path else None,
         "comparison_settings": {"float_decimals": 4, "modes": ["strict", "lenient"]},
@@ -560,6 +586,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--sleep-s", type=float, default=0.0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--max-calls", type=int, default=400)
     parser.add_argument("--infra-reruns", type=int, default=3)
@@ -570,7 +597,7 @@ def main() -> None:
         raise SystemExit("Model must be provided via --model or ASKQL_MODEL.")
 
     q_ids = [q.strip() for q in args.questions.split(",") if q.strip()] if args.questions else None
-    run_evaluation(
+    summary = run_evaluation(
         gold_path=Path(args.gold),
         db_path=Path(args.db),
         model_name=args.model,
@@ -583,6 +610,7 @@ def main() -> None:
         limit=args.limit,
         sleep_s=args.sleep_s,
         resume=args.resume,
+        overwrite=args.overwrite,
         yes=args.yes,
         max_calls=args.max_calls,
         infra_reruns=args.infra_reruns,
@@ -591,6 +619,15 @@ def main() -> None:
         spider_root=Path(args.spider_root) if args.spider_root else None,
         sample_path=Path(args.sample) if args.sample else None,
         query_timeout_s=args.query_timeout_s,
+    )
+    summary_md = REPO_ROOT / "eval" / "results" / "summary" / f"{args.label}.md"
+    print(
+        f"Summary written to: {summary_md}\n"
+        f"Headline: strict={summary['strict']['mean_acc'] * 100:.1f}%, "
+        f"lenient={summary['lenient']['mean_acc'] * 100:.1f}%, "
+        f"scored={summary['scored_records']}, "
+        f"json_errors={summary['error_kind_counts'].get('json', 0)}, "
+        f"infra_failed={summary['infra_failed_count']}"
     )
 
 
