@@ -6,6 +6,7 @@ import os
 import pytest
 from google.genai import errors as genai_errors
 
+import askql_engine.llm_client as llm_mod
 from askql_engine.llm_client import LLMClient
 from eval.run_eval import _bootstrap_ci, run_evaluation
 
@@ -247,6 +248,15 @@ def test_rpm_and_429_rate_limit_wait(tmp_path, monkeypatch):
     err_429 = genai_errors.APIError(429, {"error": {"message": "quota"}}, None)
     factory = _make_fake_factory(monkeypatch, {"Count buses": [err_429, "SELECT COUNT(*) FROM buses"]})
     sleeps = []
+    now = [100.0]
+    throttle_sleeps = []
+
+    def fake_sleep(dt):
+        throttle_sleeps.append(dt)
+        now[0] += dt
+
+    monkeypatch.setattr(llm_mod, "_throttle_clock", lambda: now[0])
+    monkeypatch.setattr(llm_mod, "_throttle_sleep", fake_sleep)
     results_dir = tmp_path / "r"
 
     summary = run_evaluation(
@@ -256,9 +266,9 @@ def test_rpm_and_429_rate_limit_wait(tmp_path, monkeypatch):
     )
     assert float(os.environ["ASKQL_MIN_CALL_INTERVAL_S"]) == pytest.approx(5.0)
     assert sleeps == [65.0]
+    assert throttle_sleeps == [5.0]
     assert summary["strict"]["mean_acc"] == pytest.approx(1.0)
     assert summary["environment"]["rpm"] == 12.0
-    monkeypatch.delenv("ASKQL_MIN_CALL_INTERVAL_S", raising=False)
 
 
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):
