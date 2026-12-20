@@ -203,6 +203,38 @@ def test_empty_gold_excluded_from_primary_accuracy(tmp_path, monkeypatch):
     assert lines[1]["gold_empty"] is True
 
 
+def test_resume_reruns_infra_failed_without_duplicates(tmp_path, monkeypatch):
+    gold = [
+        {"id": "Q1", "question": "Count buses", "gold_sql": "SELECT COUNT(*) FROM buses;", "category": "aggregation", "order_matters": False, "status": "approved", "notes": ""},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    # First run: always timeout -> infra_failed
+    factory_fail = _make_fake_factory(monkeypatch, {"Count buses": [TimeoutError("down"), TimeoutError("down")]})
+    results_dir = tmp_path / "r"
+    s1 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="resume_infra", infra_reruns=1, results_root=results_dir,
+        client_factory=factory_fail, sleep_fn=lambda _: None,
+    )
+    assert s1["infra_failed_count"] == 1
+
+    # Second run with --resume and working client -> replaces infra_failed with completed, no duplicate
+    factory_ok = _make_fake_factory(monkeypatch, {"Count buses": ["SELECT COUNT(*) FROM buses"]})
+    s2 = run_evaluation(
+        gold_path=gold_path, db_path=DB_PATH, model_name="fake-model", runs=1, max_retries=0,
+        label="resume_infra", resume=True, infra_reruns=1, results_root=results_dir,
+        client_factory=factory_ok, sleep_fn=lambda _: None,
+    )
+    assert s2["infra_failed_count"] == 0
+    assert s2["scored_records"] == 1
+    assert s2["strict"]["mean_acc"] == pytest.approx(1.0)
+    lines = (results_dir / "raw" / "resume_infra" / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["status"] == "completed"
+
+
 def test_include_drafts_and_max_calls_guard(tmp_path, monkeypatch):
     gold_path = _write_gold(tmp_path)
     factory = _make_fake_factory(monkeypatch, {q: ["SELECT 1"] for q in ("Count buses", "Wrong SQL", "Retry then fix", "Blocked SQL", "API flaky then ok", "API always fails", "Draft question")})

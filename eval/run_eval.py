@@ -61,16 +61,30 @@ def _bootstrap_ci(per_q_scores: list[float], seed: int, n_boot: int = 10_000) ->
     return float(lo), float(hi)
 
 
-def _load_existing_pairs(jsonl_path: Path) -> set[tuple[int, str]]:
+def _load_existing_records(jsonl_path: Path) -> dict[tuple[int, str], dict]:
     if not jsonl_path.exists():
-        return set()
-    done: set[tuple[int, str]] = set()
+        return {}
+    latest: dict[tuple[int, str], dict] = {}
     for line in jsonl_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         rec = json.loads(line)
-        done.add((int(rec["run"]), str(rec["question_id"])))
-    return done
+        latest[(int(rec["run"]), str(rec["question_id"]))] = rec
+    return latest
+
+
+def _upsert_jsonl_record(jsonl_path: Path, record: dict) -> None:
+    key = (int(record["run"]), str(record["question_id"]))
+    existing = []
+    if jsonl_path.exists():
+        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if (int(rec["run"]), str(rec["question_id"])) != key:
+                existing.append(rec)
+    existing.append(record)
+    jsonl_path.write_text("".join(json.dumps(r) + "\n" for r in existing), encoding="utf-8")
 
 
 def _load_spider_items(spider_root: Path, sample_path: Path) -> tuple[list[dict], dict]:
@@ -174,7 +188,10 @@ def run_evaluation(
     if raw_path.exists() and not resume and not overwrite:
         raise SystemExit(f"Refusing to overwrite existing {raw_path}. Pass --resume or --overwrite.")
 
-    done_pairs = _load_existing_pairs(raw_path) if resume else set()
+    existing_records = _load_existing_records(raw_path) if resume else {}
+    done_pairs = {
+        k for k, r in existing_records.items() if r.get("status") in ("completed", "gold_error")
+    }
     if overwrite and not resume and raw_path.exists():
         raw_path.unlink()
 
@@ -275,8 +292,7 @@ def run_evaluation(
             }
             if stats.get("error_kind") == "json" and stats.get("raw_reply") is not None:
                 record["raw_reply"] = stats["raw_reply"]
-            with raw_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record) + "\n")
+            _upsert_jsonl_record(raw_path, record)
 
             if sleep_s > 0:
                 sleep_fn(sleep_s)
