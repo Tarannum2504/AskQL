@@ -1,0 +1,445 @@
+{
+  "benchmark": "spider",
+  "label": "spider_main_flashlite",
+  "model": "gemini-3.5-flash-lite",
+  "date": "2026-12-20T12:06:54.855283+00:00",
+  "git_commit": "1f9b78f",
+  "prompt_sha256": "4667391b48a86919da80e5b706e27a7c5e5af495423c50a47da5ca8714b3773a",
+  "environment": {
+    "ASKQL_TIMEOUT_S": "30.0 (default)",
+    "ASKQL_MAX_ATTEMPTS": "1",
+    "ASKQL_QUERY_TIMEOUT_S": "30.0",
+    "ASKQL_MIN_CALL_INTERVAL_S": "5.0",
+    "rpm": 12.0,
+    "temperature": 0.2,
+    "python_version": "3.14.5",
+    "packages": {
+      "google-genai": "2.4.0",
+      "pandas": "3.0.3",
+      "numpy": "2.5.5",
+      "sqlparse": "0.6.1"
+    }
+  },
+  "questions_evaluated": [
+    "SP0006",
+    "SP0027",
+    "SP0032",
+    "SP0044",
+    "SP0046",
+    "SP0051",
+    "SP0057",
+    "SP0061",
+    "SP0065",
+    "SP0067",
+    "SP0071",
+    "SP0073",
+    "SP0080",
+    "SP0081",
+    "SP0094",
+    "SP0095",
+    "SP0099",
+    "SP0103",
+    "SP0104",
+    "SP0127",
+    "SP0142",
+    "SP0146",
+    "SP0159",
+    "SP0163",
+    "SP0166",
+    "SP0167",
+    "SP0175",
+    "SP0178",
+    "SP0196",
+    "SP0203",
+    "SP0209",
+    "SP0214",
+    "SP0216",
+    "SP0217",
+    "SP0220",
+    "SP0223",
+    "SP0224",
+    "SP0225",
+    "SP0228",
+    "SP0233",
+    "SP0234",
+    "SP0238",
+    "SP0250",
+    "SP0252",
+    "SP0269",
+    "SP0270",
+    "SP0271",
+    "SP0273",
+    "SP0274",
+    "SP0276",
+    "SP0284",
+    "SP0285",
+    "SP0296",
+    "SP0300",
+    "SP0322",
+    "SP0323",
+    "SP0332",
+    "SP0344",
+    "SP0348",
+    "SP0352",
+    "SP0363",
+    "SP0367",
+    "SP0370",
+    "SP0373",
+    "SP0379",
+    "SP0387",
+    "SP0388",
+    "SP0389",
+    "SP0405",
+    "SP0410",
+    "SP0429",
+    "SP0432",
+    "SP0438",
+    "SP0457",
+    "SP0459",
+    "SP0464",
+    "SP0469",
+    "SP0470",
+    "SP0473",
+    "SP0501",
+    "SP0511",
+    "SP0517",
+    "SP0546",
+    "SP0549",
+    "SP0551",
+    "SP0558",
+    "SP0563",
+    "SP0565",
+    "SP0570",
+    "SP0574",
+    "SP0580",
+    "SP0591",
+    "SP0597",
+    "SP0598",
+    "SP0603",
+    "SP0616",
+    "SP0618",
+    "SP0623",
+    "SP0633",
+    "SP0643",
+    "SP0650",
+    "SP0655",
+    "SP0658",
+    "SP0663",
+    "SP0665",
+    "SP0671",
+    "SP0677",
+    "SP0686",
+    "SP0699",
+    "SP0701",
+    "SP0704",
+    "SP0714",
+    "SP0718",
+    "SP0721",
+    "SP0733",
+    "SP0735",
+    "SP0746",
+    "SP0747",
+    "SP0762",
+    "SP0764",
+    "SP0777",
+    "SP0781",
+    "SP0786",
+    "SP0791",
+    "SP0794",
+    "SP0824",
+    "SP0825",
+    "SP0826",
+    "SP0828",
+    "SP0841",
+    "SP0849",
+    "SP0854",
+    "SP0863",
+    "SP0864",
+    "SP0867",
+    "SP0875",
+    "SP0882",
+    "SP0887",
+    "SP0890",
+    "SP0897",
+    "SP0906",
+    "SP0944",
+    "SP0947",
+    "SP0980",
+    "SP0988",
+    "SP0996",
+    "SP1006",
+    "SP1012",
+    "SP1016",
+    "SP1020"
+  ],
+  "gold_sha256": null,
+  "db_sha256": null,
+  "comparison_settings": {
+    "float_decimals": 4,
+    "modes": [
+      "strict",
+      "lenient"
+    ]
+  },
+  "questions_total": 150,
+  "questions_approved": 150,
+  "questions_draft": 0,
+  "drafts_included": false,
+  "runs": 3,
+  "max_retries": 2,
+  "seed": 42,
+  "disclaimer": "Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining.",
+  "scored_records": 420,
+  "incomplete": false,
+  "pending_question_runs": 0,
+  "empty_gold_excluded_count": 10,
+  "empty_gold_ids": [
+    "SP0223",
+    "SP0224",
+    "SP0225",
+    "SP0228",
+    "SP0233",
+    "SP0234",
+    "SP0238",
+    "SP0250",
+    "SP0252",
+    "SP0786"
+  ],
+  "including_empty_gold": {
+    "scored_records": 450,
+    "strict_acc": 0.8555555555555555,
+    "lenient_acc": 0.8666666666666667
+  },
+  "infra_failed_count": 0,
+  "gold_error_ids": [],
+  "unreliable_runs": [],
+  "per_run": {
+    "1": {
+      "scored": 140,
+      "infra_failed": 0,
+      "strict_acc": 0.8714285714285714,
+      "lenient_acc": 0.8785714285714286,
+      "reliable": true,
+      "failed_question_ids": [
+        "SP0065",
+        "SP0095",
+        "SP0159",
+        "SP0166",
+        "SP0175",
+        "SP0214",
+        "SP0387",
+        "SP0388",
+        "SP0469",
+        "SP0470",
+        "SP0549",
+        "SP0777",
+        "SP0867",
+        "SP0897",
+        "SP0906",
+        "SP0944",
+        "SP0988",
+        "SP0996"
+      ]
+    },
+    "2": {
+      "scored": 140,
+      "infra_failed": 0,
+      "strict_acc": 0.8571428571428571,
+      "lenient_acc": 0.8642857142857143,
+      "reliable": true,
+      "failed_question_ids": [
+        "SP0065",
+        "SP0095",
+        "SP0099",
+        "SP0159",
+        "SP0166",
+        "SP0175",
+        "SP0214",
+        "SP0370",
+        "SP0387",
+        "SP0388",
+        "SP0469",
+        "SP0470",
+        "SP0549",
+        "SP0777",
+        "SP0867",
+        "SP0897",
+        "SP0906",
+        "SP0944",
+        "SP0988",
+        "SP0996"
+      ]
+    },
+    "3": {
+      "scored": 140,
+      "infra_failed": 0,
+      "strict_acc": 0.8571428571428571,
+      "lenient_acc": 0.8642857142857143,
+      "reliable": true,
+      "failed_question_ids": [
+        "SP0065",
+        "SP0095",
+        "SP0099",
+        "SP0159",
+        "SP0166",
+        "SP0167",
+        "SP0175",
+        "SP0214",
+        "SP0387",
+        "SP0388",
+        "SP0469",
+        "SP0470",
+        "SP0549",
+        "SP0777",
+        "SP0867",
+        "SP0897",
+        "SP0906",
+        "SP0944",
+        "SP0988",
+        "SP0996"
+      ]
+    }
+  },
+  "strict": {
+    "mean_acc": 0.861904761904762,
+    "ci_95": [
+      0.8023809523809523,
+      0.9142857142857143
+    ]
+  },
+  "lenient": {
+    "mean_acc": 0.8690476190476191,
+    "ci_95": [
+      0.8119047619047618,
+      0.9190476190476192
+    ]
+  },
+  "per_category": {
+    "spider": {
+      "n": 420,
+      "strict_acc": 0.861904761904762,
+      "lenient_acc": 0.8690476190476191
+    }
+  },
+  "per_db": {
+    "battle_death": {
+      "n": 3,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "car_1": {
+      "n": 42,
+      "strict_acc": 0.6428571428571429,
+      "lenient_acc": 0.6428571428571429
+    },
+    "concert_singer": {
+      "n": 12,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "course_teach": {
+      "n": 15,
+      "strict_acc": 0.6,
+      "lenient_acc": 0.6
+    },
+    "cre_Doc_Template_Mgt": {
+      "n": 36,
+      "strict_acc": 0.9722222222222222,
+      "lenient_acc": 0.9722222222222222
+    },
+    "dog_kennels": {
+      "n": 15,
+      "strict_acc": 0.4,
+      "lenient_acc": 0.4
+    },
+    "employee_hire_evaluation": {
+      "n": 27,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "flight_2": {
+      "n": 21,
+      "strict_acc": 0.8571428571428571,
+      "lenient_acc": 0.8571428571428571
+    },
+    "network_1": {
+      "n": 27,
+      "strict_acc": 0.6666666666666666,
+      "lenient_acc": 0.7777777777777778
+    },
+    "orchestra": {
+      "n": 21,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "pets_1": {
+      "n": 30,
+      "strict_acc": 0.9,
+      "lenient_acc": 0.9
+    },
+    "poker_player": {
+      "n": 24,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "singer": {
+      "n": 12,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "student_transcripts_tracking": {
+      "n": 33,
+      "strict_acc": 0.9090909090909091,
+      "lenient_acc": 0.9090909090909091
+    },
+    "tvshow": {
+      "n": 27,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "voter_1": {
+      "n": 6,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "world_1": {
+      "n": 42,
+      "strict_acc": 0.9285714285714286,
+      "lenient_acc": 0.9285714285714286
+    },
+    "wta_1": {
+      "n": 27,
+      "strict_acc": 0.7777777777777778,
+      "lenient_acc": 0.7777777777777778
+    }
+  },
+  "valid_sql_rate": 1.0,
+  "first_attempt_valid_rate": 0.9833333333333333,
+  "mean_sql_retries": 0.016666666666666666,
+  "error_kind_counts": {
+    "none": 450
+  },
+  "error_status_counts": {},
+  "latency_s": {
+    "mean": 2.2998688888888887,
+    "median": 1.9762,
+    "p95": 4.361334999999999
+  },
+  "tokens_mean": {
+    "prompt": 1143.348888888889,
+    "output": 43.17333333333333,
+    "thought": null
+  },
+  "estimated_cost_per_question_usd": null,
+  "spider": {
+    "benchmark": "spider",
+    "split": "dev",
+    "dev_json_sha256": "30d64a3fccde493226df79687aed9e4a1c0129525baf44f29c0573d914d758a4",
+    "sample_sha256": "18c3d71573099cfbc7b3b7065e83ac68ccedbeeb636f133edd93e4ccba52befd",
+    "sample_seed": 42,
+    "sample_n": 150,
+    "order_matters_rule": "order_matters = (\"order by\" in gold_sql.lower())",
+    "licence": "CC BY-SA 4.0",
+    "citation": "Yu et al., 2018, \"Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL Task\", EMNLP"
+  }
+}
