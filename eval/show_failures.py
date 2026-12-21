@@ -142,7 +142,9 @@ def show_failures(
     if limit is not None:
         failing_qids = failing_qids[:limit]
 
-    lines = [f"# Failures Report: {label}", ""]
+    primary_blocks: list[str] = []
+    empty_gold_blocks: list[str] = []
+
     for qid in failing_qids:
         recs = by_q[qid]
         completed_recs = [r for r in recs if r.get("status") == "completed"]
@@ -171,33 +173,46 @@ def show_failures(
         finally:
             conn.close()
 
-        hint = _auto_hint(gold_df, pred_df, pred_err)
-        lines.extend(
-            [
-                f"## {qid} ({len(failed_recs)}/{len(completed_recs)} failed runs)",
-                f"- **Error kinds:** {err_kinds}",
-                f"- **Hint:** {hint}",
-                f"- **Question:** {item['question']}",
-                f"- **Gold SQL:** `{item['gold_sql']}`",
-                "- **Distinct failing predicted SQLs:**",
-            ]
+        is_empty_gold = any(r.get("gold_empty") for r in completed_recs) or (
+            gold_df is not None and len(gold_df) == 0
         )
+        empty_tag = " [gold empty: excluded from the primary score]" if is_empty_gold else ""
+        hint = _auto_hint(gold_df, pred_df, pred_err)
+        block = [
+            f"## {qid} ({len(failed_recs)}/{len(completed_recs)} failed runs){empty_tag}",
+            f"- **Error kinds:** {err_kinds}",
+            f"- **Hint:** {hint}",
+            f"- **Question:** {item['question']}",
+            f"- **Gold SQL:** `{item['gold_sql']}`",
+            "- **Distinct failing predicted SQLs:**",
+        ]
         for s in distinct_sqls or ["<none>"]:
-            lines.append(f"  - `{s}`")
-        lines.append("- **Gold result (3 rows):**")
-        lines.append("```text")
-        lines.append(gold_df.head(3).to_string(index=False) if gold_df is not None else "<none>")
-        lines.append("```")
-        lines.append("- **Predicted result (first failing SQL, 3 rows):**")
-        lines.append("```text")
+            block.append(f"  - `{s}`")
+        block.append("- **Gold result (3 rows):**")
+        block.append("```text")
+        block.append(gold_df.head(3).to_string(index=False) if gold_df is not None else "<none>")
+        block.append("```")
+        block.append("- **Predicted result (first failing SQL, 3 rows):**")
+        block.append("```text")
         if pred_err:
-            lines.append(f"ERROR: {pred_err}")
+            block.append(f"ERROR: {pred_err}")
         elif pred_df is not None:
-            lines.append(pred_df.head(3).to_string(index=False))
+            block.append(pred_df.head(3).to_string(index=False))
         else:
-            lines.append("<none>")
-        lines.append("```")
-        lines.append("")
+            block.append("<none>")
+        block.append("```")
+        block.append("")
+
+        if is_empty_gold:
+            empty_gold_blocks.extend(block)
+        else:
+            primary_blocks.extend(block)
+
+    lines = [f"# Failures Report: {label}", ""]
+    lines.extend(primary_blocks)
+    if empty_gold_blocks:
+        lines.extend(["## Empty-Gold Failures (excluded from primary score)", ""])
+        lines.extend(empty_gold_blocks)
 
     out_path = raw_dir / "failures.md"
     out_path.write_text("\n".join(lines), encoding="utf-8")

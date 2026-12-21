@@ -147,3 +147,32 @@ def test_show_failures_infers_spider_from_summary_and_errors_on_missing(tmp_path
     )
     with pytest.raises(SystemExit, match="not found in source data"):
         show_failures(label="sp_run", results_root=results_root)
+
+
+def test_show_failures_empty_gold_label_and_section(tmp_path):
+    gold = [
+        {"id": "Q1", "question": "Primary fail", "gold_sql": "SELECT 1", "category": "single_table", "order_matters": False, "status": "approved"},
+        {"id": "Q2", "question": "Empty gold fail", "gold_sql": "SELECT 1 WHERE 1 = 0", "category": "single_table", "order_matters": False, "status": "approved"},
+    ]
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+
+    db_path = tmp_path / "mini.db"
+    sqlite3.connect(db_path).close()
+
+    results_root = tmp_path / "results"
+    raw_dir = results_root / "raw" / "eg_run"
+    raw_dir.mkdir(parents=True)
+    recs = [
+        {"run": 1, "question_id": "Q2", "status": "completed", "error_kind": None, "final_sql": "SELECT 2", "correct_strict": False, "correct_lenient": False, "gold_empty": True},
+        {"run": 1, "question_id": "Q1", "status": "completed", "error_kind": None, "final_sql": "SELECT 9", "correct_strict": False, "correct_lenient": False, "gold_empty": False},
+    ]
+    (raw_dir / "runs.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+
+    out_path = show_failures(
+        label="eg_run", benchmark="gold", gold_path=gold_path, db_path=db_path, results_root=results_root
+    )
+    text = out_path.read_text(encoding="utf-8")
+    assert "## Empty-Gold Failures (excluded from primary score)" in text
+    assert "## Q2 (1/1 failed runs) [gold empty: excluded from the primary score]" in text
+    assert text.index("## Q1") < text.index("## Empty-Gold Failures") < text.index("## Q2")
