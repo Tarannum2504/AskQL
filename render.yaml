@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: askql-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ASKQL_MODEL
+        value: gemini-3.8-flash
+      - key: ASKQL_ALLOWED_ORIGINS
+        value: https://your-site.netlify.app
+      - key: ASKQL_DAILY_CALL_CAP
+        value: "100"
+      - key: ASKQL_TRUST_PROXY
+        value: "1"
+      - key: ASKQL_MAX_ATTEMPTS
+        value: "1"

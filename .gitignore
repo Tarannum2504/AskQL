@@ -6,7 +6,7 @@ __pycache__/
 .Python
 env/
 build/
-develop-eggs/
+develop-eggs/ 
 dist/
 downloads/
 eggs/
@@ -26,6 +26,7 @@ ENV/
 
 # Node
 node_modules/
+*.tsbuildinfo
 
 # Secrets & environment
 .streamlit/secrets.toml

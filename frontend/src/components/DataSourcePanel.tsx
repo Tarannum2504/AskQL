@@ -4,6 +4,7 @@ import type { SampleInfo } from "../api/types";
 interface DataSourcePanelProps {
   samples: SampleInfo[];
   loading: boolean;
+  disabled?: boolean;
   error: string | null;
   onUploadFiles: (files: File[]) => void;
   onSelectSample: (sampleId: string) => void;
@@ -12,15 +13,17 @@ interface DataSourcePanelProps {
 export function DataSourcePanel({
   samples,
   loading,
+  disabled = false,
   error,
   onUploadFiles,
   onSelectSample,
 }: DataSourcePanelProps) {
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const isDisabled = loading || disabled;
 
   const handleFiles = (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
+    if (isDisabled || !fileList || fileList.length === 0) return;
     onUploadFiles(Array.from(fileList));
   };
 
@@ -31,16 +34,20 @@ export function DataSourcePanel({
       <div
         className={`dropzone ${dragOver ? "drag-over" : ""}`}
         role="button"
-        tabIndex={0}
+        tabIndex={isDisabled ? -1 : 0}
+        aria-disabled={isDisabled}
         aria-label="Upload CSV or Excel files"
-        onClick={() => inputRef.current?.click()}
+        onClick={() => {
+          if (!isDisabled) inputRef.current?.click();
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (!isDisabled && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
             inputRef.current?.click();
           }
         }}
         onDragOver={(e) => {
+          if (isDisabled) return;
           e.preventDefault();
           setDragOver(true);
         }}
@@ -60,6 +67,7 @@ export function DataSourcePanel({
           type="file"
           accept=".csv,.xlsx"
           multiple
+          disabled={isDisabled}
           hidden
           aria-hidden="true"
           onChange={(e) => {
@@ -86,7 +94,7 @@ export function DataSourcePanel({
                 key={sample.id}
                 type="button"
                 className="sample-item"
-                disabled={loading}
+                disabled={isDisabled}
                 onClick={() => onSelectSample(sample.id)}
               >
                 <span className="sample-item-title">{sample.title}</span>

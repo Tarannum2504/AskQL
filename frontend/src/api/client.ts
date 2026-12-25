@@ -101,6 +101,10 @@ export function fetchSamples(signal?: AbortSignal): Promise<SampleInfo[]> {
   return requestJson<SampleInfo[]>("/api/samples", { method: "GET" }, signal);
 }
 
+export function checkHealth(signal?: AbortSignal): Promise<{ status: string }> {
+  return requestJson<{ status: string }>("/api/health", { method: "GET" }, signal);
+}
+
 export function createSampleSession(
   sampleId: string,
   signal?: AbortSignal

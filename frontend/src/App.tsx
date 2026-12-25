@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
+  checkHealth,
   createSampleSession,
   createUploadSession,
   deleteSession,
@@ -10,7 +11,6 @@ import {
 import type { QueryResponse, SampleInfo, SessionResponse } from "./api/types";
 import { AnswerCard } from "./components/AnswerCard";
 import { AskBox } from "./components/AskBox";
-import { ChartPanel } from "./components/ChartPanel";
 import { DataSourcePanel } from "./components/DataSourcePanel";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ResultsTable } from "./components/ResultsTable";
@@ -24,10 +24,28 @@ import {
   ThemePreferences,
 } from "./theme/applyTheme";
 
-export function App() {
+const ChartPanel = lazy(() =>
+  import("./components/ChartPanel").then((m) => ({ default: m.ChartPanel }))
+);
+
+type ServerStatus = "checking" | "healthy" | "unavailable";
+type SessionSource = { kind: "sample"; sampleId: string } | { kind: "upload" };
+
+export interface AppProps {
+  healthRetryMs?: number;
+  healthBudgetMs?: number;
+}
+
+export function App({ healthRetryMs = 3000, healthBudgetMs = 90_000 }: AppProps) {
   const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
+  const [serverStatus, setServerStatus] = useState<ServerStatus>("checking");
+  const [healthAttempt, setHealthAttempt] = useState(0);
+
   const [samples, setSamples] = useState<SampleInfo[]>([]);
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const [sessionSource, setSessionSource] = useState<SessionSource | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
 
@@ -46,17 +64,59 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchSamples(controller.signal)
-      .then((list) => setSamples(list))
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setSourceError(err instanceof ApiError ? err.message : "Failed to load sample list.");
-      });
+    let cancelled = false;
+    const deadline = Date.now() + healthBudgetMs;
+
+    const pollHealth = async () => {
+      setServerStatus("checking");
+      while (!cancelled) {
+        try {
+          await checkHealth(controller.signal);
+          if (cancelled) return;
+          setServerStatus("healthy");
+          try {
+            const list = await fetchSamples(controller.signal);
+            if (!cancelled) setSamples(list);
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") return;
+            if (!cancelled) {
+              setSourceError(
+                err instanceof ApiError ? err.message : "Failed to load sample list."
+              );
+            }
+          }
+          return;
+        } catch (err) {
+          if (cancelled || (err instanceof DOMException && err.name === "AbortError")) {
+            return;
+          }
+          if (Date.now() + healthRetryMs > deadline) {
+            if (!cancelled) setServerStatus("unavailable");
+            return;
+          }
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, healthRetryMs);
+            controller.signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              { once: true }
+            );
+          });
+        }
+      }
+    };
+
+    void pollHealth();
+
     return () => {
+      cancelled = true;
       controller.abort();
       activeRequestRef.current?.abort();
     };
-  }, []);
+  }, [healthAttempt, healthBudgetMs, healthRetryMs]);
 
   const startNewController = () => {
     activeRequestRef.current?.abort();
@@ -69,9 +129,11 @@ export function App() {
     const controller = startNewController();
     setSourceLoading(true);
     setSourceError(null);
+    setSessionExpired(false);
     try {
       const nextSession = await createSampleSession(sampleId, controller.signal);
       setSession(nextSession);
+      setSessionSource({ kind: "sample", sampleId });
       setResult(null);
       setHistory([]);
       setQuestion("");
@@ -87,9 +149,11 @@ export function App() {
     const controller = startNewController();
     setSourceLoading(true);
     setSourceError(null);
+    setSessionExpired(false);
     try {
       const nextSession = await createUploadSession(files, controller.signal);
       setSession(nextSession);
+      setSessionSource({ kind: "upload" });
       setResult(null);
       setHistory([]);
       setQuestion("");
@@ -101,6 +165,16 @@ export function App() {
     }
   };
 
+  const handleBackToDataChoice = useCallback(() => {
+    setSessionExpired(false);
+    setSession(null);
+    setSessionSource(null);
+    setResult(null);
+    setHistory([]);
+    setQuestion("");
+    setSourceError(null);
+  }, []);
+
   const handleAsk = async (qText: string) => {
     if (!session) return;
     const trimmed = qText.trim();
@@ -110,12 +184,57 @@ export function App() {
     setQueryLoading(true);
     setLastQuestion(trimmed);
 
-    try {
-      const resp = await runQuery(session.session_id, trimmed, history, controller.signal);
+    const recordSuccess = (resp: QueryResponse) => {
       setResult(resp);
       setHistory((prev) => (prev[prev.length - 1] === trimmed ? prev : [...prev, trimmed]));
+    };
+
+    try {
+      const resp = await runQuery(session.session_id, trimmed, history, controller.signal);
+      recordSuccess(resp);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
+
+      if (err instanceof ApiError && err.status === 404) {
+        if (sessionSource?.kind === "sample") {
+          try {
+            const recreated = await createSampleSession(
+              sessionSource.sampleId,
+              controller.signal
+            );
+            setSession(recreated);
+            const retryResp = await runQuery(
+              recreated.session_id,
+              trimmed,
+              history,
+              controller.signal
+            );
+            recordSuccess(retryResp);
+            return;
+          } catch (retryErr) {
+            if (retryErr instanceof DOMException && retryErr.name === "AbortError") return;
+            const retryMsg =
+              retryErr instanceof ApiError ? retryErr.message : "Unable to run query.";
+            setResult({
+              status: "error",
+              message: retryMsg,
+              columns: [],
+              rows: [],
+              row_count: 0,
+              truncated: false,
+              metrics: { latency_s: 0, attempts: 0, sql_retries: 0 },
+            });
+            return;
+          }
+        }
+
+        // Upload session expired: show dedicated card, never loop
+        setSession(null);
+        setResult(null);
+        setSessionExpired(true);
+        return;
+      }
+
       const msg = err instanceof ApiError ? err.message : "Unable to run query.";
       setResult({
         status: "error",
@@ -140,11 +259,7 @@ export function App() {
     } catch {
       // Even if session already expired on server, reset local UI state
     }
-    setSession(null);
-    setResult(null);
-    setHistory([]);
-    setQuestion("");
-    setSourceError(null);
+    handleBackToDataChoice();
   };
 
   const themeVersion = `${themePrefs.presetId}:${themePrefs.accentOverride ?? ""}:${themePrefs.density}`;
@@ -171,11 +286,43 @@ export function App() {
         </div>
       </header>
 
+      {serverStatus === "checking" && (
+        <div
+          className="card"
+          role="status"
+          aria-live="polite"
+          style={{
+            margin: "var(--space-md) var(--space-lg) 0",
+            borderLeft: "4px solid var(--accent)",
+          }}
+        >
+          Waking up the server, this can take about a minute
+        </div>
+      )}
+
+      {serverStatus === "unavailable" && (
+        <div
+          className="error-banner"
+          role="alert"
+          style={{ margin: "var(--space-md) var(--space-lg) 0" }}
+        >
+          <span>Server did not respond in time. Please try again.</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => setHealthAttempt((n) => n + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <main className="app-main">
         <aside className="sidebar" aria-label="Data and schema">
           <DataSourcePanel
             samples={samples}
             loading={sourceLoading}
+            disabled={serverStatus !== "healthy"}
             error={sourceError}
             onUploadFiles={handleUploadFiles}
             onSelectSample={handleSelectSample}
@@ -203,8 +350,31 @@ export function App() {
             onSubmit={(q) => void handleAsk(q)}
             exampleQuestions={session?.example_questions ?? []}
             loading={queryLoading}
-            disabled={!session || sourceLoading}
+            disabled={!session || sourceLoading || serverStatus !== "healthy"}
           />
+
+          {sessionExpired && (
+            <section
+              className="card answer-card status-needs_clarification"
+              role="alert"
+              aria-label="Session expired"
+            >
+              <h2 className="card-title">
+                <span>Session expired</span>
+                <span className="badge badge-warn">Expired</span>
+              </h2>
+              <p style={{ marginTop: 0 }}>
+                Your session expired (the server restarts when idle). Please upload your files again.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleBackToDataChoice}
+              >
+                Back to data choice
+              </button>
+            </section>
+          )}
 
           {result && (
             <AnswerCard
@@ -215,12 +385,22 @@ export function App() {
 
           {result && result.status === "ok" && (
             <div className="results-stack">
-              <ChartPanel
-                spec={result.chart}
-                columns={result.columns}
-                rows={result.rows}
-                themeVersion={themeVersion}
-              />
+              <Suspense
+                fallback={
+                  <section className="card" aria-label="Chart loading">
+                    <p className="muted" style={{ margin: 0 }}>
+                      Loading chart...
+                    </p>
+                  </section>
+                }
+              >
+                <ChartPanel
+                  spec={result.chart}
+                  columns={result.columns}
+                  rows={result.rows}
+                  themeVersion={themeVersion}
+                />
+              </Suspense>
               <ResultsTable
                 columns={result.columns}
                 rows={result.rows}
