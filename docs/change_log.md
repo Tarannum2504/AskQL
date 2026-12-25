@@ -149,3 +149,57 @@ Commit `129b9bb`.
 3. Columns: strict by default (same number of columns, column order may differ); also report a lenient score (predicted columns projected onto the gold columns).
 4. Empty gold results: avoid them in the gold set.
 Rules worth stating in the README: duplicates count (multiset comparison); case-sensitive strings; NULLs equal each other; results from `smart_bus_eval.db` are for analysis and demo, not for the headline accuracy claim.
+
+## Step 3b: evaluation harness (committed 1f61968; code not yet reviewed by Claude)
+- `eval/compare.py` (strict and lenient result comparison per my decisions), `eval/validate_gold.py`, `eval/run_eval.py` (repeated runs, infra-failure reruns excluded from the denominator, bootstrap interval, JSONL raw results, summary files), mock-client tests (pytest: 104 passed), `docs/evaluation_design.md`.
+- Antigravity created and committed in one go instead of waiting for my approval; the harness code still needs a review (infra rerun rule, draft skipping, comparison rules, bootstrap resampling of questions, call-budget guard, resume).
+- [ ] Reviewed by me
+
+## Step 3c-0 and 3c-1: gold set for the evaluation database (done, commit 64f931e)
+- 62 questions Q01 to Q62 on `smart_bus_eval.db` (14 single-table, 17 aggregation, 14 join, 17 nested/window), drafted by Claude and verified by running every query; the old 20-question draft set was replaced.
+- Quality checks: every query runs and returns rows; the `rows=N` in each note matches my own rebuild of the database (so the database is identical); Antigravity wrote an independent SQL for each question from the question text and the schema alone, and 62/62 matched under the strict comparison (it had seen row counts before, and two AI authors can share a mistake).
+- Approval: 54 approved by me; 8 kept as draft until I read them: Q16, Q22, Q26, Q41, Q48, Q49, Q51, Q55. The README must say the gold set was drafted with AI help and reviewed and approved by me, not written by me.
+- Spider 1.0 downloaded and verified locally (dev.json 1,034 questions; 20 dev databases; 166 databases in total; integrity_check passed; two CSV files renamed for Windows). Not committed (licence CC BY-SA 4.0; `eval/data/spider/` is git-ignored).
+- [ ] Reviewed by me
+
+## Step 3c and 3d: Spider support and harness fixes (3c committed 128606f; 3d applied, not yet committed)
+- Step 3c (commit 128606f): `eval/spider.py`, `eval/make_spider_sample.py`, `eval/gold/spider_dev_sample_seed42_n150.json` (150 items over 18 databases, indices and db ids only), Spider mode in `run_eval.py`, mock tests. Antigravity skipped the read-only design turn; the code was reviewed afterwards from its printout.
+- Spider facts measured on the 150-item sample: validator rejects 0 of 150 gold queries; all gold queries run without error or timeout; none over 10,000 rows; 10 gold queries return an EMPTY result (SP0223 to SP0225, SP0228, SP0233, SP0234, SP0238, SP0250, SP0252 on flight_2, SP0786 on world_1). Schema text averages 2,173 characters (about 543 tokens), largest 6,190 characters (about 1,548 tokens), so no schema pruning is needed. Largest database: wta_1 (99.9 MB; table `rankings` with 510,437 rows).
+- Worst-case calls: 1,350 (3 runs, retries on) and 450 (3 runs, retries off); both exceed the default `--max-calls 400`.
+- Step 3d changes applied (tests: 113 passed): `compare.py` matches columns by value signature instead of trying all permutations; `run_eval.py` refuses to overwrite a label without `--resume` or `--overwrite`, adds `questions_evaluated`, `failed_question_ids`, an `environment` block, counts thought tokens in the cost estimate, defines unreliable runs per question, prints the summary path and headline numbers; the engine enforces a JSON response schema (`response_schema`) in both modes and keeps the raw reply (2,000 characters) on JSON errors.
+- Pilot on the evaluation database (5 questions, 1 run, `gemini-3.5-flash-lite`, before the JSON fix): 4 of 5 correct, 1 JSON failure (Q37, no SQL). Latency mean 0.92 s, mean prompt tokens 948, mean output tokens 37; no thought tokens reported. The model wrote double-quoted identifiers, which is the likely cause of the JSON failure (unconfirmed: the raw reply was not saved). Five questions say nothing about accuracy; the pilot tested the harness.
+- [ ] Reviewed by me
+
+## Step 3d and 3e committed; pilots rerun (commits ab15a38, 1d49a43, 94d58dc)
+- ab15a38: harness fixes (overwrite guard, signature-based column matching, richer summary). 1d49a43: JSON response schema enforced in both modes; raw reply kept on JSON errors. 94d58dc: row cap in `run_read_query` (default 20,000 rows, env `ASKQL_MAX_ROWS`; result over the cap raises an error that is fed back to the model) and empty-gold handling (primary accuracy excludes items whose gold result is empty; accuracy including them is reported as a second number, with the ids).
+- `run_read_query` no longer uses `pd.read_sql`; a parity test against `pd.read_sql` on the evaluation database passes. The recursive-CTE test now uses `SELECT MAX(n)` because the row cap stops a row-emitting infinite CTE even before the time limit does (two protections).
+- pytest: 120 passed.
+- Pilot rerun after the JSON fix (`gemini-3.5-flash-lite`): evaluation database 5 of 5 correct, 0 JSON errors (the earlier JSON failure did not recur); Spider pilot, first 10 sample items, 9 of 10 correct, 0 JSON errors, 0 infrastructure failures. These counts are far too small to quote as accuracy; they show the harness works on both benchmarks.
+- [ ] Reviewed by me
+
+## Step 3g and follow-up: rate-limit handling (commits 9f2d31a, 85e556a)
+- 9f2d31a: call throttle (`ASKQL_MIN_CALL_INTERVAL_S`, `--rpm`), `api_status` recorded, 429-aware reruns (waits 65 s by default), progress line every 10 question-runs. The test suite then took 37 s: one test really slept and left the throttle variable set for the next test. 85e556a: `tests/conftest.py` isolates throttle state and environment variables, and replaces the throttle sleep with a recorder (suite back to 6 s, 127 passed).
+- The first attempt at run A hit the free-tier limit of 15 requests per minute (429 RESOURCE_EXHAUSTED); the harness did not score those as wrong. The partial results for that label were deleted.
+- Free-tier quota page (read on the day of the runs): Gemini 3.5 Flash Lite 15 requests/min, 500 requests/day (154 already used that day); Gemini 3.8 Flash 5 requests/min and only 20 requests/day (21 used). Consequence: run A and run B on 3.5 Flash Lite must be spread over about two days; a full second-model run on 3.8 Flash is not possible on the free tier.
+- [ ] Reviewed by me
+
+## Step 3f, 3h and prompt hash (commits bc790d0, 7421445, 1f9b78f)
+- bc790d0 (3f): `--resume` reruns infrastructure failures; `eval/show_failures.py` (local failure viewer, writes only under the git-ignored raw folder); `eval/compare_runs.py` (paired bootstrap of the difference between two labels); error-analysis template.
+- 7421445 (3h): `--stop-after-calls N`, clean stop on a per-day 429 (no wait, no rerun; the pair is recorded `infra_failed` so `--resume` retries it), `--max-consecutive-infra-failures` (default 3), `quota_scope` and `api_message` recorded, warning when `ASKQL_MAX_ATTEMPTS` is not 1, partial summaries marked "(partial)" with pending counts. The daily-limit wording is inferred from Google's naming ("PerDay"), not yet observed; the circuit breaker and the stored `api_message` cover a different wording. 1f9b78f: `prompt_sha256` of `EVAL_SYSTEM_PROMPT` in every summary. pytest: 132 passed in 4 s.
+- Rate test on the evaluation database (15 questions, `--rpm 12`, retries off, 3.5 Flash Lite): 0 infrastructure failures, no 429, 100% valid SQL, 14 of 15 correct (not an accuracy figure); latency mean 2.5 s, about 950 prompt and 31 output tokens per question; no thought tokens reported.
+- First failure analysed (Q08, evaluation database): the model matched the question's phrase with `=` (`route = 'O''Hare Loop'`) but the stored value is `Route K - O'Hare Loop`; category: value or format mismatch. Decision: the evaluation prompt stays frozen for the headline runs; any hint such as "use LIKE for partial names" would be a separate, labelled experiment (prompt v2).
+- [ ] Reviewed by me
+
+## Run A complete: spider_main_flashlite (retries on)
+- Setup: Spider 1.0 dev, seed-42 sample of 150 questions over 18 databases, 3 runs, `gemini-3.5-flash-lite`, max_retries 2, `--rpm 12`, `ASKQL_MAX_ATTEMPTS=1`, git commit 1f9b78f, prompt SHA-256 4667391b..., run in two sessions with `--resume` (summary complete, 0 pending). 10 questions with an empty gold result are excluded from the primary number (SP0223 to SP0225, SP0228, SP0233, SP0234, SP0238, SP0250, SP0252, SP0786), leaving 140 questions x 3 runs = 420 scored question-runs.
+- Result: strict execution accuracy 86.2% (95% bootstrap CI 80.2% to 91.4%); lenient 86.9% (81.2% to 91.9%); including the empty-gold items 85.6% strict, 86.7% lenient (n=450). Per run: 87.1%, 85.7%, 85.7%. Valid-SQL rate 100%; first-attempt valid rate 98.3%; mean sql_retries 0.02; 0 infrastructure failures (a few 503, SSL and read-timeout errors were rerun successfully); 0 JSON errors. Latency mean 2.3 s (p95 4.4 s); mean tokens 1,143 prompt and 43 output (no thought tokens reported); cost not computed (no prices supplied).
+- Weak databases (small n, 3 runs each): dog_kennels 40% (5 questions), course_teach 60% (5), car_1 64.3% (14), network_1 66.7% strict / 77.8% lenient (9), wta_1 77.8% (9); the rest 85.7% to 100%.
+- Reading: only about 1.7% of question-runs needed a retry, so the retry ablation can change accuracy by at most about 1.7 points; most errors are valid SQL with a wrong answer (the silent-failure mode).
+- Limits to state: one model on the free tier; plain execution accuracy (not Spider's distilled test suites), so not comparable with leaderboard numbers; public benchmark (possible contamination); sample of 150 of 1,034 dev questions; results are in-sample for prompt design only in the sense that the prompt was frozen before the run (prompt hash recorded).
+- [ ] Reviewed by me
+
+## Step 3i and first error analysis (commit 654015b)
+- 654015b: `eval/show_failures.py` infers the benchmark, the Spider root and the sample file from the run's summary json, refuses to print "<unknown>" when source data is missing, and labels items whose gold result is empty (separate section). Verified on the real run with no flags. pytest: 134 passed. The first viewer run (without `--benchmark spider`) read the wrong database and was discarded; the corrected report is the one used.
+- Run A failures: 25 questions failed at least once; 4 have an empty gold result and are outside the primary score; 21 remain. Draft sort in `docs/error_analysis_draft.md` (ambiguous question 7, gold artifact 6, text-typed numbers 5, value or format the model could not know 2, other 1). Confirmed by inspecting the databases: in car_1 the `Horsepower` column is text in all 406 rows and holds the string 'null' (a cast turns it into 0); in dog_kennels the `age` column is text in all 15 rows.
+- Reading: about half of the failing questions look like benchmark artifacts or ambiguous wording; the primary number stays as measured and the review is reported separately. The evaluation prompt stays frozen.
+- [ ] Reviewed by me

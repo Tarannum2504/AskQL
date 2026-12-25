@@ -1,6 +1,6 @@
 # AskQL project tracker
 
-Last updated: Step 3a committed (f0268d5). Next: Step 3b evaluation harness on the eval database, then Step 3c Spider subset. Update after every step.
+Last updated: Step 3i committed (654015b). Run B pending the quota reset. Update after every step.
 
 ## Plan and status
 | Phase | Work | Status |
@@ -23,6 +23,7 @@ Last updated: Step 3a committed (f0268d5). Next: Step 3b evaluation harness on t
 - "Do not add" list from the plan still applies.
 
 ## Open decisions
+- Quota facts: 3.5 Flash Lite 15 requests/min and 500/day; 3.8 Flash 5/min and 20/day. Decided plan: run A (retries on) and run B (retries off) on 3.5 Flash Lite, spread over about two days with a per-invocation call limit and `--resume`. Second-model comparison: only on a small subset (about 30 questions, 1 run) or by enabling billing (my choice; check pricing first). Few-shot ablation optional and not built.
 - Decided: comparison rules (unordered rows by default, 4-decimal float tolerance, strict columns plus a lenient score, no empty gold results) and the evaluation copy `data/smart_bus_eval.db`.
 - Open: pricing per token for cost estimates (take it from Google's pricing page); the model and run budget for the evaluation.
 - Decided: SQL length cap 2,000 characters (to implement); `sqlite_master` reads allowed.
@@ -65,7 +66,28 @@ Last updated: Step 3a committed (f0268d5). Next: Step 3b evaluation harness on t
 | An invalid key now gives a clear user message; tracebacks go to the log | Ran it with a bad key |
 
 ## Known problems (tick when fixed)
-- [ ] The 20 gold questions were drafted by Antigravity; I must review, rewrite in my own words and add my own. Issues found: G17 sorts with ties (11 stops have 2 students), G19 returns all 10 buses (trivial), G10 rounds to 2 decimals (needs a tolerance rule), gold columns not specified in the questions, no nested/NOT EXISTS/window questions, data has no orphan rows so LEFT JOIN and JOIN are indistinguishable
+- [ ] Check why `git status` shows ` M .gitignore` and no longer lists `eval/results/summary/`: run `git --no-pager diff .gitignore`, `git ls-files eval/results` and `git check-ignore -v eval/results/summary/spider_main_flashlite.md`; the run summaries must be committable (raw runs and failure reports stay ignored)
+- [ ] Commit only `eval/results/summary/spider_main_flashlite.md` and `.json` (not the rate_test or pilot summaries)
+- [ ] Check requests used today and the reset time on the quota page before run B (about 450 calls); run B label `spider_noretry_flashlite`, `--max-retries 0`
+- [ ] Error analysis: view failures of run A (`eval\show_failures.py --label spider_main_flashlite --limit 40`), start with dog_kennels, course_teach, car_1, network_1; classify about 30 in my own words in `docs/error_analysis.md` (ids and categories only, no Spider text)
+- [ ] Delete the stray untracked file in the project root named like "how_failures.py --label rate_test" (left by a mistyped command) before any commit
+- [x] (complete) Run A in sessions (`--stop-after-calls` = requests left today minus about 50, same label, `--resume` next day, no commits between sessions), then run B (`--max-retries 0`)
+- [ ] First error-analysis rows: copy `docs/error_analysis_template.md` to `docs/error_analysis.md`; row Q08 (value or format mismatch) is ready to add
+- [x] (done in 7421445) Step 3h: `--stop-after-calls N` (clean stop after N model calls so a run can be split across days), and a 429 whose quota id mentions per-day limits must stop the run cleanly instead of rerunning each question three times
+- [x] Rate test passed (0 infra failures, no 429)
+- [ ] Step 3f: `--resume` should re-run pairs that ended infra_failed; add `eval/show_failures.py` (local failure viewer), `eval/compare_runs.py` (paired bootstrap for ablations), an error-analysis template, and ignore `eval/results/summary/pilot_*`
+- [ ] Do not commit anything while a real run is in progress (the summary records the git commit at the end of the run)
+- [ ] Real runs: spider_main_flashlite (retries on, 3 runs), spider_noretry_flashlite (retries off), spider_main_38flash (second model); then a few-shot decision; then my error analysis of 30 failures and the README
+- [x] (done in 94d58dc) Row cap: the time limit does not bound memory; wta_1 has a 510,437-row table. Add a `max_rows` check (default 20,000, env `ASKQL_MAX_ROWS`) in `run_read_query`; a result over the cap is an SQL error
+- [x] (done in 94d58dc) Empty gold results: 10 of 150 sampled Spider gold queries return nothing (a wrong query returning nothing would pass); report accuracy excluding them as the primary number and including them as a second number
+- [x] Pilots rerun: JSON failure gone (5/5 and 0 JSON errors); Spider 10-question pilot 9/10, 0 JSON errors
+- [ ] Ablations to plan: retry on/off (flag exists), two models (flag exists), few-shot 0 vs 3 (not built; examples must come from the Spider TRAIN split), schema pruning (not applicable: schemas are small)
+- [ ] Commit the Step 3d changes in two commits (harness; engine JSON schema); do not commit `eval/results/summary/pilot_gold.*`
+- [ ] Read the 8 draft gold questions (Q16, Q22, Q26, Q41, Q48, Q49, Q51, Q55) in `eval/gold/gold_review_sheet.md`, then approve them
+- [ ] Harness code (`eval/run_eval.py`, `eval/compare.py`, `tests/test_run_eval.py`) not yet reviewed by Claude; upload for review
+- [x] Pilot run with the real model (5 questions): harness works end to end; 1 JSON failure led to enforcing a response schema; rerun to confirm the fix (new label)
+- [ ] Step 3c: Spider loader and a seeded 100 to 200 question sample (only indices committed, no question text or SQL)
+- [x] (superseded by the 62-question set, commit 64f931e) The 20 gold questions were drafted by Antigravity; I must review, rewrite in my own words and add my own. Issues found: G17 sorts with ties (11 stops have 2 students), G19 returns all 10 buses (trivial), G10 rounds to 2 decimals (needs a tolerance rule), gold columns not specified in the questions, no nested/NOT EXISTS/window questions, data has no orphan rows so LEFT JOIN and JOIN are indistinguishable
 - [ ] Scalar results (one value) are drawn as a one-bar chart; show a big number instead (React rebuild)
 - [ ] A model refusal and a "needs clarification" reply share one message ("Clarification Needed"); show them differently (React rebuild)
 - [ ] Manual prompt-injection test (CSV with instruction text in the first 3 rows) not yet done; record the result for the README
