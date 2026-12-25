@@ -46,9 +46,23 @@ GEMINI_API_KEY = "your_api_key_here"
 
 ### 3. Launch the App
 
+> **Note:** `app.py` (Streamlit) is legacy and will be removed once the React frontend is deployed.
+
 ```bash
 streamlit run app.py
 ```
+
+### 4. React + Vite Frontend (`frontend/`)
+
+Run the FastAPI backend (`uvicorn api.main:app --reload`) and then start the React app:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Set `VITE_API_BASE_URL` (defaults to `http://localhost:8000`) when deploying the frontend separately (e.g. via `netlify.toml`).
 
 ## 💡 Example Queries
 
