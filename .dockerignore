@@ -11,3 +11,5 @@ docs/
 scripts/
 __pycache__/
 *.pyc
+!data/smart_bus.db
+!data/smart_bus_eval.db
