@@ -1,0 +1,560 @@
+[
+  {
+    "id": "Q01",
+    "question": "List the bus_id and route of every bus with more than 40 occupied seats.",
+    "gold_sql": "SELECT bus_id, route FROM buses WHERE occupied_seats > 40;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=6"
+  },
+  {
+    "id": "Q02",
+    "question": "Which bus has the most occupied seats? Return its bus_id and route.",
+    "gold_sql": "SELECT bus_id, route FROM buses ORDER BY occupied_seats DESC LIMIT 1;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; unique maximum (55)"
+  },
+  {
+    "id": "Q03",
+    "question": "List the bus_id and the number of available seats (total_seats minus occupied_seats) for buses that have at least 25 available seats.",
+    "gold_sql": "SELECT bus_id, total_seats - occupied_seats AS available_seats FROM buses WHERE total_seats - occupied_seats >= 25;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=6; boundary value 25 is present"
+  },
+  {
+    "id": "Q04",
+    "question": "List the alert_id, bus_id and smoke_level of all alerts with safety status Critical.",
+    "gold_sql": "SELECT alert_id, bus_id, smoke_level FROM alerts WHERE safety_status = 'Critical';",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=3; value Critical is not visible in the 3 sample rows"
+  },
+  {
+    "id": "Q05",
+    "question": "List the alert_id and smoke_level of alerts with a smoke level above 0.5, from the highest smoke level to the lowest.",
+    "gold_sql": "SELECT alert_id, smoke_level FROM alerts WHERE smoke_level > 0.5 ORDER BY smoke_level DESC;",
+    "category": "single_table",
+    "order_matters": true,
+    "status": "approved",
+    "notes": "rows=7; smoke levels are distinct, so the order is unique"
+  },
+  {
+    "id": "Q06",
+    "question": "List the driver_name of buses whose route name contains the word Park.",
+    "gold_sql": "SELECT driver_name FROM buses WHERE route LIKE '%Park%';",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=2"
+  },
+  {
+    "id": "Q07",
+    "question": "Which students have an apostrophe in their name? Return student_id and name.",
+    "gold_sql": "SELECT student_id, name FROM students WHERE name LIKE '%''%';",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; quote escaping"
+  },
+  {
+    "id": "Q08",
+    "question": "Which bus runs the O'Hare Loop route? Return its bus_id and driver_name.",
+    "gold_sql": "SELECT bus_id, driver_name FROM buses WHERE route LIKE '%O''Hare%';",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; quote escaping"
+  },
+  {
+    "id": "Q09",
+    "question": "List the student_id and name of students who are not assigned to any bus.",
+    "gold_sql": "SELECT student_id, name FROM students WHERE bus_id IS NULL;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=2; NULL handling"
+  },
+  {
+    "id": "Q10",
+    "question": "Show the three buses with the highest occupancy percentage (occupied_seats as a percentage of total_seats, rounded to 2 decimals). Return bus_id, route and occupancy_pct, highest first.",
+    "gold_sql": "SELECT bus_id, route, ROUND(occupied_seats * 100.0 / total_seats, 2) AS occupancy_pct FROM buses ORDER BY occupancy_pct DESC LIMIT 3;",
+    "category": "single_table",
+    "order_matters": true,
+    "status": "approved",
+    "notes": "rows=3; 4th place is 90.0, no tie at the cut"
+  },
+  {
+    "id": "Q11",
+    "question": "List bus_id, route and occupancy percentage (rounded to 2 decimals) for buses that are more than 90 percent full.",
+    "gold_sql": "SELECT bus_id, route, ROUND(occupied_seats * 100.0 / total_seats, 2) AS occupancy_pct FROM buses WHERE occupied_seats * 100.0 / total_seats > 90;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=3; bus 1 is exactly 90.0 and must be excluded"
+  },
+  {
+    "id": "Q12",
+    "question": "How many trips have no recorded delay (delay_minutes is missing)? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS trips_without_delay FROM trips WHERE delay_minutes IS NULL;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; NULL handling"
+  },
+  {
+    "id": "Q13",
+    "question": "List the distinct stop names where students wait, in alphabetical order.",
+    "gold_sql": "SELECT DISTINCT stop_name FROM students ORDER BY stop_name;",
+    "category": "single_table",
+    "order_matters": true,
+    "status": "approved",
+    "notes": "rows=18; distinct names are unique, so the order is unique"
+  },
+  {
+    "id": "Q14",
+    "question": "List the trip_id, bus_id and delay_minutes of trips on 2026-03-05 that were delayed by 10 minutes or more.",
+    "gold_sql": "SELECT trip_id, bus_id, delay_minutes FROM trips WHERE trip_date = '2026-03-05' AND delay_minutes >= 10;",
+    "category": "single_table",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=8; ISO date text"
+  },
+  {
+    "id": "Q15",
+    "question": "How many buses are in the fleet? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS total_buses FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q16",
+    "question": "How many students are assigned to a bus? Return a single number.",
+    "gold_sql": "SELECT COUNT(bus_id) AS assigned_students FROM students;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=1; 2 students have no bus, so COUNT(*) is wrong"
+  },
+  {
+    "id": "Q17",
+    "question": "What is the total seating capacity (the sum of total_seats) of all buses?",
+    "gold_sql": "SELECT SUM(total_seats) AS total_capacity FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q18",
+    "question": "What is the average smoke level across all alerts, rounded to 3 decimals?",
+    "gold_sql": "SELECT ROUND(AVG(smoke_level), 3) AS avg_smoke_level FROM alerts;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q19",
+    "question": "How many alerts are there for each safety status? Return safety_status and the count.",
+    "gold_sql": "SELECT safety_status, COUNT(*) AS alert_count FROM alerts GROUP BY safety_status;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=3"
+  },
+  {
+    "id": "Q20",
+    "question": "How many students wait at each stop? Return stop_name and the count.",
+    "gold_sql": "SELECT stop_name, COUNT(*) AS student_count FROM students GROUP BY stop_name;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=18; many ties, so unordered"
+  },
+  {
+    "id": "Q21",
+    "question": "What is the average number of passengers per trip, rounded to 2 decimals?",
+    "gold_sql": "SELECT ROUND(AVG(passengers), 2) AS avg_passengers FROM trips;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q22",
+    "question": "What is the average delay in minutes across all trips that have a recorded delay, rounded to 2 decimals?",
+    "gold_sql": "SELECT ROUND(AVG(delay_minutes), 2) AS avg_delay FROM trips;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=1; AVG ignores NULL"
+  },
+  {
+    "id": "Q23",
+    "question": "How many trips did each bus make? Return bus_id and the number of trips.",
+    "gold_sql": "SELECT bus_id, COUNT(*) AS trip_count FROM trips GROUP BY bus_id;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=20"
+  },
+  {
+    "id": "Q24",
+    "question": "Which buses made more than 7 trips? Return bus_id and the number of trips.",
+    "gold_sql": "SELECT bus_id, COUNT(*) AS trip_count FROM trips GROUP BY bus_id HAVING COUNT(*) > 7;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=4; boundary: several buses have exactly 7"
+  },
+  {
+    "id": "Q25",
+    "question": "What is the total number of passengers carried on each date? Return trip_date and the total passengers.",
+    "gold_sql": "SELECT trip_date, SUM(passengers) AS total_passengers FROM trips GROUP BY trip_date;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=14"
+  },
+  {
+    "id": "Q26",
+    "question": "How many students ride each bus? Include buses that have no students. Return bus_id and the student count.",
+    "gold_sql": "SELECT b.bus_id, COUNT(s.student_id) AS student_count FROM buses b LEFT JOIN students s ON b.bus_id = s.bus_id GROUP BY b.bus_id;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=20; bus 15 has no students; an inner join drops it"
+  },
+  {
+    "id": "Q27",
+    "question": "For each safety status, what is the average smoke level, rounded to 2 decimals? Return safety_status and the average.",
+    "gold_sql": "SELECT safety_status, ROUND(AVG(smoke_level), 2) AS avg_smoke_level FROM alerts GROUP BY safety_status;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=3"
+  },
+  {
+    "id": "Q28",
+    "question": "Which drivers drive more than one bus? Return the driver_name and the number of buses.",
+    "gold_sql": "SELECT driver_name, COUNT(*) AS bus_count FROM buses GROUP BY driver_name HAVING COUNT(*) > 1;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; duplicate driver"
+  },
+  {
+    "id": "Q29",
+    "question": "What is the total number of available seats (total_seats minus occupied_seats) across all buses?",
+    "gold_sql": "SELECT SUM(total_seats - occupied_seats) AS total_available FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q30",
+    "question": "For each bus, what is the date of its most recent trip? Return bus_id and the latest trip_date.",
+    "gold_sql": "SELECT bus_id, MAX(trip_date) AS last_trip_date FROM trips GROUP BY bus_id;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=20"
+  },
+  {
+    "id": "Q31",
+    "question": "How many different drivers are there? Return a single number.",
+    "gold_sql": "SELECT COUNT(DISTINCT driver_name) AS driver_count FROM buses;",
+    "category": "aggregation",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; one driver drives two buses"
+  },
+  {
+    "id": "Q32",
+    "question": "List the names of students who ride a bus driven by John Doe.",
+    "gold_sql": "SELECT s.name FROM students s JOIN buses b ON s.bus_id = b.bus_id WHERE b.driver_name = 'John Doe';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=7; John Doe drives two buses"
+  },
+  {
+    "id": "Q33",
+    "question": "List the name and stop_name of students who ride the bus on the route Route A - Downtown.",
+    "gold_sql": "SELECT s.name, s.stop_name FROM students s JOIN buses b ON s.bus_id = b.bus_id WHERE b.route = 'Route A - Downtown';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=5"
+  },
+  {
+    "id": "Q34",
+    "question": "List the student_id and name of students who ride a bus that has a Critical alert.",
+    "gold_sql": "SELECT s.student_id, s.name FROM students s JOIN alerts a ON s.bus_id = a.bus_id WHERE a.safety_status = 'Critical';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=9; buses 5, 12 and 17"
+  },
+  {
+    "id": "Q35",
+    "question": "Which drivers have at least one alert with safety status Warning or Critical? Return the distinct driver_name values.",
+    "gold_sql": "SELECT DISTINCT b.driver_name FROM buses b JOIN alerts a ON b.bus_id = a.bus_id WHERE a.safety_status IN ('Warning', 'Critical');",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=8"
+  },
+  {
+    "id": "Q36",
+    "question": "What are the route and driver_name of the bus that has the alert with the highest smoke level?",
+    "gold_sql": "SELECT b.route, b.driver_name FROM alerts a JOIN buses b ON a.bus_id = b.bus_id ORDER BY a.smoke_level DESC LIMIT 1;",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; unique maximum (0.95)"
+  },
+  {
+    "id": "Q37",
+    "question": "For each bus that has at least one alert, return its route and the highest smoke level among its alerts.",
+    "gold_sql": "SELECT b.route, MAX(a.smoke_level) AS max_smoke_level FROM buses b JOIN alerts a ON b.bus_id = a.bus_id GROUP BY b.bus_id, b.route;",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=18; buses 11 and 12 have two alerts"
+  },
+  {
+    "id": "Q38",
+    "question": "How many students ride on buses that have a Warning alert? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS student_count FROM students s JOIN alerts a ON s.bus_id = a.bus_id WHERE a.safety_status = 'Warning';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q39",
+    "question": "For each route, return the route and the total number of passengers carried over all its trips.",
+    "gold_sql": "SELECT b.route, SUM(t.passengers) AS total_passengers FROM buses b JOIN trips t ON b.bus_id = t.bus_id GROUP BY b.bus_id, b.route;",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=20"
+  },
+  {
+    "id": "Q40",
+    "question": "Which route carried the most passengers in total across all its trips? Return the route and the total.",
+    "gold_sql": "SELECT b.route, SUM(t.passengers) AS total_passengers FROM buses b JOIN trips t ON b.bus_id = t.bus_id GROUP BY b.bus_id, b.route ORDER BY total_passengers DESC LIMIT 1;",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; unique maximum"
+  },
+  {
+    "id": "Q41",
+    "question": "List the driver_name and route of buses whose trips had an average delay of more than 15 minutes (ignore trips without a recorded delay).",
+    "gold_sql": "SELECT b.driver_name, b.route FROM buses b JOIN trips t ON b.bus_id = t.bus_id GROUP BY b.bus_id, b.driver_name, b.route HAVING AVG(t.delay_minutes) > 15;",
+    "category": "join",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=7; AVG ignores NULL"
+  },
+  {
+    "id": "Q42",
+    "question": "How many trips were made by buses that have at least one Critical alert? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS trip_count FROM trips t JOIN alerts a ON t.bus_id = a.bus_id WHERE a.safety_status = 'Critical';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q43",
+    "question": "List the trip_date and passengers of the trips made by the bus on the route Route G - Green Hills, earliest date first.",
+    "gold_sql": "SELECT t.trip_date, t.passengers FROM trips t JOIN buses b ON t.bus_id = b.bus_id WHERE b.route = 'Route G - Green Hills' ORDER BY t.trip_date;",
+    "category": "join",
+    "order_matters": true,
+    "status": "approved",
+    "notes": "rows=5; a bus has at most one trip per date"
+  },
+  {
+    "id": "Q44",
+    "question": "List the names of students who ride a bus with more than 40 occupied seats.",
+    "gold_sql": "SELECT s.name FROM students s JOIN buses b ON s.bus_id = b.bus_id WHERE b.occupied_seats > 40;",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=22"
+  },
+  {
+    "id": "Q45",
+    "question": "List the name of each student whose stop is Station 1, together with the driver_name of their bus.",
+    "gold_sql": "SELECT s.name, b.driver_name FROM students s JOIN buses b ON s.bus_id = b.bus_id WHERE s.stop_name = 'Station 1';",
+    "category": "join",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=6"
+  },
+  {
+    "id": "Q46",
+    "question": "Which buses have more occupied seats than the average number of occupied seats across all buses? Return bus_id and occupied_seats.",
+    "gold_sql": "SELECT bus_id, occupied_seats FROM buses WHERE occupied_seats > (SELECT AVG(occupied_seats) FROM buses);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=9"
+  },
+  {
+    "id": "Q47",
+    "question": "List the routes of buses that have no alerts.",
+    "gold_sql": "SELECT route FROM buses WHERE bus_id NOT IN (SELECT bus_id FROM alerts);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=2; buses 15 and 19"
+  },
+  {
+    "id": "Q48",
+    "question": "List the routes of buses that have no students.",
+    "gold_sql": "SELECT route FROM buses WHERE bus_id NOT IN (SELECT bus_id FROM students WHERE bus_id IS NOT NULL);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=1; NOT IN with NULLs is a trap: students.bus_id contains NULL"
+  },
+  {
+    "id": "Q49",
+    "question": "Rank all buses by occupied seats from highest to lowest using RANK() (buses with equal occupied seats share a rank). Return bus_id, occupied_seats and the rank.",
+    "gold_sql": "SELECT bus_id, occupied_seats, RANK() OVER (ORDER BY occupied_seats DESC) AS seat_rank FROM buses;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=20; buses 12 and 17 tie"
+  },
+  {
+    "id": "Q50",
+    "question": "For each safety status, which alert has the highest smoke level? Return safety_status, alert_id and smoke_level.",
+    "gold_sql": "SELECT safety_status, alert_id, smoke_level FROM (SELECT safety_status, alert_id, smoke_level, ROW_NUMBER() OVER (PARTITION BY safety_status ORDER BY smoke_level DESC) AS rn FROM alerts) WHERE rn = 1;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=3; maximum per status is unique"
+  },
+  {
+    "id": "Q51",
+    "question": "For each trip_date, which trip carried the most passengers? If several trips tie, return all of them. Return trip_date, trip_id and passengers.",
+    "gold_sql": "SELECT trip_date, trip_id, passengers FROM (SELECT trip_date, trip_id, passengers, RANK() OVER (PARTITION BY trip_date ORDER BY passengers DESC) AS rk FROM trips) WHERE rk = 1;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=14; ties explicitly included"
+  },
+  {
+    "id": "Q52",
+    "question": "Show a running total of passengers by date: for each trip_date return the date and the cumulative number of passengers up to and including that date.",
+    "gold_sql": "SELECT trip_date, SUM(SUM(passengers)) OVER (ORDER BY trip_date) AS cumulative_passengers FROM trips GROUP BY trip_date;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=14"
+  },
+  {
+    "id": "Q53",
+    "question": "On which date was the total number of passengers the highest? Return trip_date and that total.",
+    "gold_sql": "SELECT trip_date, SUM(passengers) AS total_passengers FROM trips GROUP BY trip_date ORDER BY total_passengers DESC LIMIT 1;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; unique maximum"
+  },
+  {
+    "id": "Q54",
+    "question": "Which students ride the bus that has the most students? Return the student name.",
+    "gold_sql": "SELECT s.name FROM students s WHERE s.bus_id = (SELECT bus_id FROM students WHERE bus_id IS NOT NULL GROUP BY bus_id ORDER BY COUNT(*) DESC LIMIT 1);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=5; unique bus with the most students (5)"
+  },
+  {
+    "id": "Q55",
+    "question": "Among buses that have no alerts, which has the lowest occupancy percentage? Return bus_id and the percentage rounded to 2 decimals.",
+    "gold_sql": "SELECT bus_id, ROUND(occupied_seats * 100.0 / total_seats, 2) AS occupancy_pct FROM buses WHERE bus_id NOT IN (SELECT bus_id FROM alerts) ORDER BY occupied_seats * 100.0 / total_seats ASC LIMIT 1;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "draft",
+    "notes": "rows=1; the overall lowest bus (4) has an alert, so the filter matters"
+  },
+  {
+    "id": "Q56",
+    "question": "For each trip_date, return the total passengers and the change compared with the previous date (NULL for the first date). Return trip_date, total_passengers and change.",
+    "gold_sql": "SELECT trip_date, total_passengers, total_passengers - LAG(total_passengers) OVER (ORDER BY trip_date) AS change FROM (SELECT trip_date, SUM(passengers) AS total_passengers FROM trips GROUP BY trip_date);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=14; LAG; first row is NULL"
+  },
+  {
+    "id": "Q57",
+    "question": "Which buses never had a trip delayed by more than 20 minutes? Return bus_id.",
+    "gold_sql": "SELECT bus_id FROM buses WHERE bus_id NOT IN (SELECT bus_id FROM trips WHERE delay_minutes > 20);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=6"
+  },
+  {
+    "id": "Q58",
+    "question": "List the stops that have more students than the average number of students per stop. Return stop_name and the student count.",
+    "gold_sql": "SELECT stop_name, COUNT(*) AS student_count FROM students GROUP BY stop_name HAVING COUNT(*) > (SELECT AVG(c) FROM (SELECT COUNT(*) AS c FROM students GROUP BY stop_name));",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=9"
+  },
+  {
+    "id": "Q59",
+    "question": "Which buses have exactly the same number of occupied seats as another bus? Return bus_id and occupied_seats.",
+    "gold_sql": "SELECT bus_id, occupied_seats FROM buses WHERE occupied_seats IN (SELECT occupied_seats FROM buses GROUP BY occupied_seats HAVING COUNT(*) > 1);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=2; buses 12 and 17"
+  },
+  {
+    "id": "Q60",
+    "question": "For each bus, how many of its trips were delayed by more than 15 minutes? Include only buses with at least one such trip. Return bus_id and the count.",
+    "gold_sql": "SELECT bus_id, COUNT(*) AS delayed_trips FROM trips WHERE delay_minutes > 15 GROUP BY bus_id;",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=18"
+  },
+  {
+    "id": "Q61",
+    "question": "How many buses have more students than bus 2 has? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS bus_count FROM (SELECT bus_id FROM students WHERE bus_id IS NOT NULL GROUP BY bus_id HAVING COUNT(*) > (SELECT COUNT(*) FROM students WHERE bus_id = 2));",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1"
+  },
+  {
+    "id": "Q62",
+    "question": "How many buses have more than 3 students assigned? Return a single number.",
+    "gold_sql": "SELECT COUNT(*) AS bus_count FROM (SELECT bus_id FROM students WHERE bus_id IS NOT NULL GROUP BY bus_id HAVING COUNT(*) > 3);",
+    "category": "nested_window",
+    "order_matters": false,
+    "status": "approved",
+    "notes": "rows=1; nested aggregate"
+  }
+]

@@ -1,0 +1,126 @@
+{
+  "benchmark": "spider",
+  "label": "spider_pilot",
+  "model": "gemini-3.5-flash-lite",
+  "date": "2026-12-20T05:34:33.278367+00:00",
+  "git_commit": "1d49a43",
+  "environment": {
+    "ASKQL_TIMEOUT_S": "30.0 (default)",
+    "ASKQL_MAX_ATTEMPTS": "2 (default)",
+    "ASKQL_QUERY_TIMEOUT_S": "30.0",
+    "temperature": 0.2,
+    "python_version": "3.14.5",
+    "packages": {
+      "google-genai": "2.4.0",
+      "pandas": "3.0.3",
+      "numpy": "2.4.5",
+      "sqlparse": "0.6.1"
+    }
+  },
+  "questions_evaluated": [
+    "SP0006",
+    "SP0027",
+    "SP0032",
+    "SP0044",
+    "SP0046",
+    "SP0051",
+    "SP0057",
+    "SP0061",
+    "SP0065",
+    "SP0067"
+  ],
+  "gold_sha256": null,
+  "db_sha256": null,
+  "comparison_settings": {
+    "float_decimals": 4,
+    "modes": [
+      "strict",
+      "lenient"
+    ]
+  },
+  "questions_total": 150,
+  "questions_approved": 150,
+  "questions_draft": 0,
+  "drafts_included": false,
+  "runs": 1,
+  "max_retries": 2,
+  "seed": 42,
+  "disclaimer": "Spider 1.0 dev is a public benchmark, so models may have seen its schemas or questions during pretraining.",
+  "scored_records": 10,
+  "infra_failed_count": 0,
+  "gold_error_ids": [],
+  "unreliable_runs": [],
+  "per_run": {
+    "1": {
+      "scored": 10,
+      "infra_failed": 0,
+      "strict_acc": 0.9,
+      "lenient_acc": 0.9,
+      "reliable": true,
+      "failed_question_ids": [
+        "SP0065"
+      ]
+    }
+  },
+  "strict": {
+    "mean_acc": 0.9,
+    "ci_95": [
+      0.7,
+      1.0
+    ]
+  },
+  "lenient": {
+    "mean_acc": 0.9,
+    "ci_95": [
+      0.7,
+      1.0
+    ]
+  },
+  "per_category": {
+    "spider": {
+      "n": 10,
+      "strict_acc": 0.9,
+      "lenient_acc": 0.9
+    }
+  },
+  "per_db": {
+    "concert_singer": {
+      "n": 4,
+      "strict_acc": 1.0,
+      "lenient_acc": 1.0
+    },
+    "pets_1": {
+      "n": 6,
+      "strict_acc": 0.8333333333333334,
+      "lenient_acc": 0.8333333333333334
+    }
+  },
+  "valid_sql_rate": 1.0,
+  "first_attempt_valid_rate": 1.0,
+  "mean_sql_retries": 0.0,
+  "error_kind_counts": {
+    "none": 10
+  },
+  "latency_s": {
+    "mean": 1.1564,
+    "median": 1.141,
+    "p95": 1.2748099999999998
+  },
+  "tokens_mean": {
+    "prompt": 809.8,
+    "output": 50.7,
+    "thought": null
+  },
+  "estimated_cost_per_question_usd": null,
+  "spider": {
+    "benchmark": "spider",
+    "split": "dev",
+    "dev_json_sha256": "30d64a3fccde493226df79687aed9e4a1c0129525baf44f29c0573d914d758a4",
+    "sample_sha256": "18c3d71573099cfbc7b3b7065e83ac68ccedbeeb636f133edd93e4ccba52befd",
+    "sample_seed": 42,
+    "sample_n": 150,
+    "order_matters_rule": "order_matters = (\"order by\" in gold_sql.lower())",
+    "licence": "CC BY-SA 4.0",
+    "citation": "Yu et al., 2018, \"Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL Task\", EMNLP"
+  }
+}
