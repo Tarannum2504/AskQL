@@ -293,7 +293,7 @@ export function App({ healthRetryMs = 3000, healthBudgetMs = 90_000 }: AppProps)
           aria-live="polite"
           style={{
             margin: "var(--space-md) var(--space-lg) 0",
-            borderLeft: "4px solid var(--accent)",
+            borderLeft: "4px solid var(--primary)",
           }}
         >
           Waking up the server, this can take about a minute

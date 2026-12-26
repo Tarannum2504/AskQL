@@ -8,24 +8,11 @@ export interface ThemePreferences {
   density: DensityMode;
 }
 
-export function getSystemDefaultPresetId(): string {
-  try {
-    if (
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: light)").matches
-    ) {
-      return "daylight";
-    }
-  } catch {
-    // Ignore matchMedia failures
-  }
-  return "midnight";
-}
+export const DEFAULT_PRESET_ID = "daylight";
 
 export function getDefaultThemePreferences(): ThemePreferences {
   return {
-    presetId: getSystemDefaultPresetId(),
+    presetId: DEFAULT_PRESET_ID,
     accentOverride: null,
     density: "comfortable",
   };
@@ -102,6 +89,10 @@ export function applyThemePreferences(prefs: ThemePreferences): void {
     root.style.setProperty("--accent", prefs.accentOverride);
     root.style.setProperty("--accent-contrast", hexToContrast(prefs.accentOverride));
     root.style.setProperty("--accent-soft", hexToSoft(prefs.accentOverride));
+    root.style.setProperty("--primary", prefs.accentOverride);
+    root.style.setProperty("--primary-hover", prefs.accentOverride);
+    root.style.setProperty("--primary-contrast", hexToContrast(prefs.accentOverride));
+    root.style.setProperty("--primary-soft", hexToSoft(prefs.accentOverride));
     root.style.setProperty("--chart-1", prefs.accentOverride);
   }
 

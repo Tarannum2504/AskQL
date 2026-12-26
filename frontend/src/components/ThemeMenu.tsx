@@ -31,7 +31,7 @@ export function ThemeMenu({ prefs, onChange, onReset }: ThemeMenuProps) {
   }, [open]);
 
   const activePreset = THEMES.find((t) => t.id === prefs.presetId) ?? THEMES[0];
-  const currentAccent = prefs.accentOverride ?? activePreset.tokens["--accent"] ?? "#4f8bf9";
+  const currentAccent = prefs.accentOverride ?? activePreset.tokens["--primary"] ?? "#00758F";
 
   return (
     <div ref={containerRef} style={{ position: "relative" }}>

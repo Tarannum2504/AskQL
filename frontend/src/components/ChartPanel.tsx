@@ -109,11 +109,12 @@ export function ChartPanel({ spec, columns, rows, themeVersion }: ChartPanelProp
   const colors = useMemo(() => {
     void themeVersion;
     return [
-      readCssVar("--chart-1", "#4f8bf9"),
-      readCssVar("--chart-2", "#3fb950"),
-      readCssVar("--chart-3", "#d29922"),
-      readCssVar("--chart-4", "#a371f7"),
-      readCssVar("--chart-5", "#f778ba"),
+      readCssVar("--chart-1", "#00758F"),
+      readCssVar("--chart-2", "#F29111"),
+      readCssVar("--chart-3", "#4FA8BF"),
+      readCssVar("--chart-4", "#C26A00"),
+      readCssVar("--chart-5", "#1D4E63"),
+      readCssVar("--chart-6", "#F7C26B"),
     ];
   }, [themeVersion]);
 

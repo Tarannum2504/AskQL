@@ -1,6 +1,8 @@
 # AskQL Deployment Guide (Render + Netlify)
 
-This guide deploys the **FastAPI backend** (`Dockerfile` + `render.yaml`) on Render and the **React + Vite frontend** (`frontend/` + `netlify.toml`) on Netlify.
+This guide deploys the **FastAPI backend** (`Dockerfile` using `requirements-api.txt` + `render.yaml`) on Render and the **React + Vite frontend** (`frontend/` + `netlify.toml`) on Netlify.
+
+> **Note:** `requirements-api.txt` keeps the API Docker image slim (excluding legacy Streamlit/Plotly dependencies in `requirements.txt`). The hosted demo uses its own dedicated `GEMINI_API_KEY` configured in Render.
 
 ---
 
